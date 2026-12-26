@@ -128,6 +128,26 @@ def refine_failure_scene(scene: str, *, ocr_text: str = "",
     return base
 
 
+
+def next_fix_for(failure_code: str, scene: str = "") -> str:
+    code = str(failure_code or "").lower()
+    table = [
+        ("no_heartbeat", "Watchdog fired: check last step, OCR/ADB hang, RAM; shorten wait or add heartbeat beat at that step."),
+        ("deadline", "Routine exceeded deadline: profile step timings, cut unbounded waits/OCR, raise only with heartbeat proof."),
+        ("no_progress", "Scroll/list made no progress: check sentinel, swipe distance, fingerprint change, identity dedupe."),
+        ("unknown_screen", "Unknown screen parked safely: capture frame, add scene classifier anchor, recovery to verified HUD."),
+        ("member_log", "Alliance member-login cascade: classify Member Log, exit exact Cancel/Back, re-verify HUD before next routine."),
+        ("adb", "ADB serial/device issue: canonical serial, reconnect backoff, wrong-device guard; never switch emulator."),
+        ("ocr", "OCR miss/timeout: check scale/PSM, template fallback, confidence threshold; never blind tap."),
+        ("protected", "Protected slot blocked: select Beard of Oz, Frosty stays BOT OFF."),
+        ("diamond", "Diamond delta negative: stop, audit spend guard, Train Now forbidden."),
+    ]
+    for key, fix in table:
+        if key in code:
+            return fix
+    return f"Inspect expected vs observed on scene={scene or 'unknown'}, add anchor/recovery, rerun x3 on Oz only."
+
+
 def derive_expected_observed(error: str, *, scene: str = "",
                              expected: str = "",
                              ocr_labels: Any = None) -> tuple[str, str]:
@@ -255,6 +275,16 @@ class FailureDataset:
             "notes": str(notes or "")[:500],
             "verified": bool(verified),
             "screenshot": screenshot_name,
+            "confidence": {
+                "avg": round(sum(float(r.get("confidence") or 0) for r in (evidence.get("regions") or [])) / max(1, len(evidence.get("regions") or [])), 3),
+                "max": round(max([float(r.get("confidence") or 0) for r in (evidence.get("regions") or [])] or [0]), 3),
+                "regions": len(evidence.get("regions") or []),
+            },
+            "ocr_text": str(ocr_text or "")[:1000],
+            "last_tap": None,
+            "recovery": "recover_to_verified_hud_or_park_named",
+            "next_fix": next_fix_for(code, scene),
+            "summary": f"[{code}] expected: {expected_text} | observed: {observed_text} | scene={scene} | next: {next_fix_for(code, scene)}",
             "labeled_at": datetime.now(timezone.utc).isoformat(),
             "golden_regression": bool(verified),
         }
@@ -334,6 +364,16 @@ class FailureDataset:
             "golden_regression": False,
             "tap_authority": False,
             "screenshot": screenshot_name,
+            "confidence": {
+                "avg": round(sum(float(r.get("confidence") or 0) for r in (evidence.get("regions") or [])) / max(1, len(evidence.get("regions") or [])), 3),
+                "max": round(max([float(r.get("confidence") or 0) for r in (evidence.get("regions") or [])] or [0]), 3),
+                "regions": len(evidence.get("regions") or []),
+            },
+            "ocr_text": str(ocr_text or "")[:1000],
+            "last_tap": None,
+            "recovery": "recover_to_verified_hud_or_park_named",
+            "next_fix": next_fix_for(code, scene),
+            "summary": f"[{code}] expected: {expected_text} | observed: {observed_text} | scene={scene} | next: {next_fix_for(code, scene)}",
             "labeled_at": datetime.now(timezone.utc).isoformat(),
         }
         self.root.mkdir(parents=True, exist_ok=True)

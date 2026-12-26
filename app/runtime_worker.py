@@ -9885,6 +9885,12 @@ class DirectADBExecutor:
                 ocr_text=str(inspection.get("text") or ""),
                 ocr_regions=regions, screenshot_bytes=screenshot)
             if record:
+                record_execution_log(instance_id, "Auto-Label", "ERROR",
+                    f"AUTO-LABEL [{failure_code}] expected={record.get('expected')} "
+                    f"observed={record.get('observed')} scene={scene} "
+                    f"confidence={record.get('confidence')} ocr={str(inspection.get('text') or '')[:240]!r} "
+                    f"screenshot={record.get('screenshot')} recovery={record.get('recovery')} "
+                    f"next_fix={record.get('next_fix')}")
                 log.info(
                     "Auto-labeled %s failure [%s] scene=%s label=%s%s",
                     routine_key, failure_code, scene, record.get("id"),
