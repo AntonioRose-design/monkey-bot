@@ -41,11 +41,9 @@ from typing import Any, Callable
 
 from .perception import normal_label, normalize_confidence
 from .popup_interrupter import (
-    ANNOUNCEMENT,
     CONFIRM,
     NONE,
     RECONNECT,
-    REWARD,
     SYSTEM,
     classify_popup,
     decide_popup,
