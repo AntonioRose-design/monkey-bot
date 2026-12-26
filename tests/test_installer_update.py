@@ -193,37 +193,41 @@ class ApplyUpdateTests(CheckoutCase):
 
 
 class DesktopPromptTests(unittest.TestCase):
-    def test_background_update_asks_before_pulling(self):
+    """Auto by default (2026-12-25); prompt mode still asks first."""
+
+    def _run_background(self, mode, dialog_result):
         import app.desktop_launcher as launcher
-
-        available = update_check.UpdateStatus(
-            state="update_available", behind=1, source="main", message="1 new commit")
-        window = unittest.mock.MagicMock()
-        window.create_confirmation_dialog.return_value = False
-        with patch("app.update_check.check_for_update", return_value=available), \
-                patch("app.update_check.apply_update") as apply_mock, \
-                patch.object(launcher.threading, "Thread") as thread:
-            launcher._start_background_auto_update(Path("repo"), window, "windows")
-            thread.call_args.kwargs["target"]()
-        window.create_confirmation_dialog.assert_called_once()
-        apply_mock.assert_not_called()
-
-    def test_background_update_applies_after_confirmation(self):
-        import app.desktop_launcher as launcher
-
         available = update_check.UpdateStatus(
             state="update_available", behind=1, source="main", message="1 new commit")
         applied = update_check.UpdateStatus(state="applied", current_commit="def5678")
         window = unittest.mock.MagicMock()
-        window.create_confirmation_dialog.return_value = True
-        with patch("app.update_check.check_for_update", return_value=available), \
-                patch("app.update_check.apply_update", return_value=applied) as apply_mock, \
+        window.create_confirmation_dialog.return_value = dialog_result
+        env = {} if mode is None else {"MONKEYBOT_UPDATE_MODE": mode}
+        with patch.dict("os.environ", env, clear=False), \
+                patch("app.auto_update.check_for_update", return_value=available), \
+                patch("app.auto_update.apply_update", return_value=applied) as apply_mock, \
                 patch.object(launcher.threading, "Thread") as thread, \
-                patch.object(launcher, "_show_update_toast"):
+                patch.object(launcher, "_show_update_toast"), \
+                patch.object(launcher, "_restart_engine_prompt"):
+            if mode is None:
+                import os
+                os.environ.pop("MONKEYBOT_UPDATE_MODE", None)
             launcher._start_background_auto_update(Path("repo"), window, "windows")
-            thread.call_args.kwargs["target"]()
+            thread.call_args_list[0].kwargs["target"]()  # first = immediate check; second = periodic loop
+        return window, apply_mock
+
+    def test_background_auto_update_applies_without_prompt_by_default(self):
+        window, apply_mock = self._run_background(None, False)
         apply_mock.assert_called_once_with(Path("repo"), confirmed=True)
 
+    def test_background_prompt_mode_asks_before_pulling(self):
+        window, apply_mock = self._run_background("prompt", False)
+        window.create_confirmation_dialog.assert_called_once()
+        apply_mock.assert_not_called()
+
+    def test_background_prompt_mode_applies_after_confirmation(self):
+        window, apply_mock = self._run_background("prompt", True)
+        apply_mock.assert_called_once_with(Path("repo"), confirmed=True)
 
 class InstallerArtifactTests(unittest.TestCase):
     def test_inno_fallback_version_matches_single_source(self):

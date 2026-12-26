@@ -57,6 +57,7 @@ from .remote_gateway import (
 )
 from .universe_vpn import router as universe_vpn_router, start_vpn_reconnect_monitor, stop_vpn_reconnect_monitor
 from .version import APP_VERSION, VISION_LABEL, VISION_VERSION
+from .build_info import resolve_build_info
 
 # Vision and OCR are optional at API boot. A missing native/image wheel must
 # disable only the affected intelligence routes, never the local login API.
@@ -562,7 +563,7 @@ async def require_api_token(request: Request, call_next):
     public_auth_paths = {
         '/api/auth/options', '/api/auth/beta', '/api/auth/beta-key',
         '/api/auth/guest', '/api/auth/discord/start', '/api/auth/discord/login',
-        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build', '/api/universe/launch-desktop', '/api/remote/session',
+        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build', '/api/build-info', '/api/universe/launch-desktop', '/api/remote/session',
     }
     if request.url.path in public_auth_paths:
         protected = False
@@ -1275,13 +1276,69 @@ def desktop_build():
     update_status = os.getenv('MONKEY_BOT_DESKTOP_UPDATE_STATUS', '').strip()
     if not update_status:
         update_status = 'Local Checkout' if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else 'Build Metadata'
+    info = resolve_build_info(Path(__file__).resolve().parents[1])
     return {
         'app_version': APP_VERSION,
         'vision_version': VISION_VERSION,
         'vision_label': VISION_LABEL,
-        'commit_hash': commit_hash or ('v' + APP_VERSION),
+        'commit_hash': commit_hash or (
+            info['commitShort'] if info['commitShort'] != 'unknown'
+            else 'v' + APP_VERSION),
+        'commit': info['commit'],
+        'build_id': info['buildId'],
+        'platform': info['platform'],
         'update_status': update_status,
     }
+
+
+# Boot commit: the code this process actually loaded. After an auto-pull
+# the checkout moves ahead of it until restart; build-info says so
+# honestly instead of claiming the new build is already running.
+_BOOT_BUILD = resolve_build_info(Path(__file__).resolve().parents[1])
+
+
+@app.get('/api/build-info')
+def build_info():
+    """Shared build identity (all universes/platforms, same schema).
+
+    Public and secret-free so launchers, the PWA watcher and the scan
+    can prove which build a screen is running before sign-in.
+    """
+    checkout = resolve_build_info(Path(__file__).resolve().parents[1])
+    return {
+        **checkout,
+        'runningCommit': _BOOT_BUILD['commit'],
+        'runningBuildId': _BOOT_BUILD['buildId'],
+        'restartPending': (
+            _BOOT_BUILD['commit'] != 'unknown'
+            and checkout['commit'] != 'unknown'
+            and _BOOT_BUILD['commit'] != checkout['commit']
+        ),
+    }
+
+
+@app.post('/api/system/restart-engine')
+def restart_engine(request: Request):
+    """Relaunch this engine process onto the current checkout.
+
+    Authenticated by the normal API-token middleware and loopback-only.
+    Used after an auto-update pull when another shell owns port 8000:
+    exec replaces this process (launcher or uvicorn) with a fresh one
+    running the new code, instead of every window attaching to stale
+    code until someone kills it by hand.
+    """
+    client_host = str(getattr(getattr(request, 'client', None), 'host', '') or '')
+    if client_host not in {'127.0.0.1', '::1', 'localhost'}:
+        raise HTTPException(403, 'Engine restart is loopback-only.')
+    checkout = resolve_build_info(Path(__file__).resolve().parents[1])
+
+    def _relaunch() -> None:
+        time.sleep(0.35)  # let this response flush first
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+
+    threading.Thread(target=_relaunch, name='monkeybot-engine-restart', daemon=True).start()
+    return {'success': True, 'restarting': True,
+            'fromBuildId': _BOOT_BUILD['buildId'], 'toBuildId': checkout['buildId']}
 
 @app.post('/api/system/create-linux-shortcut')
 def create_linux_desktop_shortcut():
