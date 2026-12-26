@@ -41,8 +41,8 @@ h1{font-size:clamp(25px,5vw,39px);letter-spacing:.08em;margin:12px 0 8px;font-we
 
 def _log_setup() -> None:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(filename=LOG_PATH, level=logging.INFO, force=True,
-                        format="%(asctime)s %(levelname)s %(message)s")
+    from .log_files import configure_file_logging
+    configure_file_logging(LOG_DIR, filename=LOG_PATH.name)
 
 
 def _prod_universe_url() -> str:

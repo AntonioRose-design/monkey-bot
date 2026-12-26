@@ -1,19 +1,17 @@
 """Bounded SQLite-backed execution log ring buffer for live operations telemetry."""
 from __future__ import annotations
 
-import re
 import threading
 from collections import deque
 from datetime import datetime, timezone
 from typing import Literal
 
 from .database import connect, database_path
+from .diagnostics import redact_text
+from .log_files import write_execution_log
 
 LogLevel = Literal["INFO", "SUCCESS", "WARN", "ERROR"]
 RING_LIMIT = 2000
-_SECRET_PATTERN = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*")
-
-
 def normalize_log_level(level: object) -> LogLevel:
     """Coerce caller-specific levels into the four SQLite-supported values."""
     value = str(level or "INFO").strip().upper()
@@ -26,9 +24,10 @@ def normalize_log_level(level: object) -> LogLevel:
 
 
 def _safe_message(value: str) -> str:
-    text = str(value or "").replace("\x00", "").strip()
-    text = _SECRET_PATTERN.sub(r"\1[REDACTED]", text)
-    return text[:1000] or "Execution event"
+    # Same redaction as diagnostics/log files: bearer tokens, labelled
+    # secrets, license keys, and home-directory usernames never persist.
+    text = redact_text(str(value or "").strip(), limit=1000).strip()
+    return text or "Execution event"
 
 
 _lock = threading.RLock()
@@ -112,6 +111,9 @@ def record_execution_log(
             "message": message_value,
         }
         _ring.append(entry)
+        # Mirror to the rotating structured log file (never raises), so
+        # the trail survives even when SQLite/the app will not open.
+        write_execution_log(entry)
         return dict(entry)
 
 

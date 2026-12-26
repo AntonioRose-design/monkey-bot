@@ -32,6 +32,10 @@ MANIFEST
 *.manifest
 *.spec
 
+# MonkeyBot runtime logs (rotating, redacted; never commit)
+logs/*.log
+logs/*.log.*
+
 # Installer logs
 pip-log.txt
 pip-delete-this-directory.txt
