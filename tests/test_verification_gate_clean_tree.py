@@ -27,7 +27,8 @@ class GateCleanTreeTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "verification_gate.py"),
              "--root", str(ROOT), "--config", "verification-gate.json"],
-            capture_output=True, text=True, encoding="utf-8", timeout=120,
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=120,
             check=False)
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)

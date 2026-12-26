@@ -264,10 +264,10 @@ def main(argv=None):
     fails = gate.run(a.base)
     for n in gate.notes: print(f"note: {n}")
     if fails:
-        print(f"VERIFICATION GATE: FAIL ({len(fails)}) — merge blocked")
+        print(f"VERIFICATION GATE: FAIL ({len(fails)}) - merge blocked")
         for f in fails: print(f"::error::{f}")
         return 1
-    print("VERIFICATION GATE: PASS — duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation")
+    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation")
     return 0
 
 if __name__ == "__main__":
