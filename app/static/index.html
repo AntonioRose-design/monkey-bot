@@ -1790,48 +1790,17 @@ async function emergencyPauseFleet(){
 }
 async function refreshFleet(){
  const result=await Promise.all([api('/api/instances'),api('/api/accounts'),api('/api/assignments'),api('/api/characters')]);
- // Canonical fleet: LDPlayer + Monkey-managed (+ manager-inventoried
- // BlueStacks/MEmu) only. External Nox/generic ADB (phantoms/aliases like
- // [Nox]nox, SM G973N, V2218A) excluded unless explicitly linked.
- const linkedIds=new Set((result[2]||[]).map(function(a){return a.instance_id}));
- const canonical=result[0].filter(function(item){
-  const engine=String(item.emulator_engine||item.provider||'').toLowerCase().replace(/\s*\(retired\)$/,'');
-  if(!String(item.name||'').trim()||String(item.provider||'').toLowerCase().includes('(retired)')||String(item.name).toLowerCase().includes('ldplayer-'))return false;
-  if(['ldplayer','monkeyemu','bluestacks','memu','waydroid','genymotion','avd'].includes(engine))return true;
-  if(engine==='nox'||engine==='adb')return !!(item.explicitly_linked||linkedIds.has(item.id));
-  return !item.discovery_key;
- });
- // One fleet, one count: duplicates of one slot (same discovery key,
- // console+index, name+index, ADB transport, or identity-less same
- // engine+port) collapse to the strongest row; characters remap onto it.
- const keptByKey={},remapInstanceId={};instances=[];
- function fleetKeys(item){
-  const engine=String(item.emulator_engine||item.provider||'').toLowerCase(),keys=[];
-  if(item.discovery_key)keys.push('d|'+String(item.discovery_key).toLowerCase());
-  const consolePath=String(item.ldconsole_path||item.launcher_path||'').toLowerCase();
-  if(engine&&item.emulator_index!=null&&consolePath)keys.push('s|'+engine+'|'+consolePath+'|'+item.emulator_index);
-  if(engine&&item.emulator_index!=null&&item.name)keys.push('n|'+engine+'|'+item.emulator_index+'|'+String(item.name).trim().toLowerCase());
-  const ep=String(item.endpoint||'').toLowerCase();let port=Number(item.adb_port)||0;
-  const emu=ep.match(/^emulator-(\d+)$/);if(emu)port=Number(emu[1])+1;
-  if(ep&&port)keys.push('t|'+port);
-  else if(port&&engine&&!item.discovery_key&&!(consolePath&&item.emulator_index!=null))keys.push('p|'+engine+'|'+port);
-  return keys;
- }
- canonical.forEach(function(item){
-  const keys=fleetKeys(item);
-  const kept=keys.map(function(k){return keptByKey[k]}).find(Boolean);
-  const score=(isRunning(item)?2:0)+(item.bot_enabled?1:0);
-  if(!kept){const entry={item:item,score:score};keys.forEach(function(k){keptByKey[k]=entry});instances.push(item);return}
-  if(score>kept.score){remapInstanceId[kept.item.id]=item.id;instances[instances.indexOf(kept.item)]=item;kept.item=item;kept.score=score}
-  else remapInstanceId[item.id]=kept.item.id;
-  keys.forEach(function(k){keptByKey[k]=kept});
- });
+ // Server truth only: /api/instances already serves the canonical,
+ // disk-backed fleet (fleet_canonical) -- named LDPlayer9 slots whose
+ // leidian<N> folder exists, phantoms/stale deleted slots excluded,
+ // duplicates collapsed. No second client-side fleet definition.
+ instances=result[0]||[];
  accounts=result[1].filter(function(item){return item.status!=='archived'});
  assignments=result[2];
  characterRosterByInstance={};
  const fleetIds=new Set(instances.map(function(item){return item.id}));
  (result[3].characters||[]).forEach(function(character){
-  const owner=remapInstanceId[character.instance_id]||character.instance_id;
+  const owner=character.instance_id;
   if(!fleetIds.has(owner))return;
   if(!characterRosterByInstance[owner])characterRosterByInstance[owner]=[];
   if(!characterRosterByInstance[owner].some(function(c){return c.id===character.id}))characterRosterByInstance[owner].push(character);
@@ -1842,7 +1811,7 @@ async function refreshFleet(){
   selectedInstanceId=preferred?preferred.id:(instances[0]?instances[0].id:'');
  }
  renderFleet();renderNestControls();renderScreenSelect();
- byId('fleetTotal').textContent=instances.length;
+ byId('fleetTotal').textContent=instances.filter(function(item){return item.named_ldplayer9}).length;
  byId('fleetRunning').textContent=instances.filter(isRunning).length;
  byId('fleetBots').textContent=instances.filter(function(item){return item.bot_enabled}).length;
  byId('routineCount').textContent='50 MATRIX PROFILES · 51 RUNNABLE';
