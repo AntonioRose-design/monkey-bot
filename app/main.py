@@ -36,6 +36,10 @@ from . import monkey_emulator_manager
 from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log, get_execution_logs
+from .log_files import (
+    configure_file_logging, flush_file_logging, log_file_status,
+    tail_log_records,
+)
 from .telemetry import recent_routine_runs, routine_stats
 from .diagnostics import (
     build_diagnostics_bundle, collect_failure_artifacts, first_run_health,
@@ -653,6 +657,12 @@ async def pair_private_network_permission_with_allowed_origin(request: Request, 
 def startup():
     global _STARTUP_DISCOVERY_ATTEMPTED
     _load_runtime_dotenv()
+    # Rotating structured log file (redacted before writing); failure to
+    # open it must never block startup -- status lands in diagnostics.
+    configure_file_logging()
+    logging.getLogger(__name__).info(
+        "MonkeyBot API starting; structured log files %s",
+        "enabled" if log_file_status()["enabled"] else "disabled")
     _configure_discord_redirect_uri()
     _bootstrap_desktop_auth()
     initialize_database()
@@ -885,10 +895,13 @@ def _diagnostics_payload(instance_id: str | None, limit: int,
             health = first_run_health()
         except Exception as exc:  # noqa: BLE001
             health = {"error": redact_text(exc, limit=300)}
+    flush_file_logging()
     return build_diagnostics_bundle(
         version=APP_VERSION, instance_id=instance_id, events=events,
         failure_artifacts=collect_failure_artifacts(failure_dir),
-        telemetry=telemetry, health=health)
+        telemetry=telemetry, health=health,
+        log_files={**log_file_status(),
+                   "recent_records": tail_log_records(50)})
 
 
 @app.get("/api/diagnostics/bundle")
@@ -904,8 +917,8 @@ def ai_diagnostic_bundle(instance_id: str | None = None, limit: int = 100):
 @app.get("/api/diagnostics/export")
 def diagnostics_export(instance_id: str | None = None, limit: int = 150):
     """Downloadable diagnostics bundle (events + failures + telemetry
-    + first-run health), redacted.  MonkeyBot writes no log files;
-    this file is the thing to attach when asking for help."""
+    + first-run health + rotating log-file status/recent records),
+    redacted.  This file is the thing to attach when asking for help."""
     payload = _diagnostics_payload(instance_id, limit, include_context=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return JSONResponse(

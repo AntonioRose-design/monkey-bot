@@ -98,6 +98,16 @@ def _redirect_windowless_stdio(log_path: Path = _LOG_PATH) -> None:
     """Send any missing windowless stdio streams to the desktop log."""
     global _WINDOWLESS_STDIO_LOG
     if sys.stdout is None or sys.stderr is None:
+        try:
+            if log_path.is_file() and log_path.stat().st_size > 5 * 1024 * 1024:
+                for index in range(4, 0, -1):
+                    older = log_path.with_name(f"{log_path.name}.{index}")
+                    newer = log_path.with_name(f"{log_path.name}.{index + 1}")
+                    if older.is_file():
+                        older.replace(newer)
+                log_path.replace(log_path.with_name(f"{log_path.name}.1"))
+        except OSError:
+            pass
         _WINDOWLESS_STDIO_LOG = open(
             log_path, "a", encoding="utf-8", buffering=1
         )
@@ -145,21 +155,25 @@ def _git_command(root: Path, *args: str, timeout: float) -> subprocess.Completed
 
 
 def _auto_update_repository(root: Path, timeout_seconds: float = 5.0) -> tuple[str, str]:
-    """Auto-update before the engine starts (Beard rule 2026-12-25).
+    """Check for an update without changing the checkout.
 
-    Default mode ``auto``: a clean fast-forward is pulled now, so the
-    engine and window that start next already run the latest build —
-    no platform left behind the browser. Dirty/diverged trees still
-    block, offline keeps the installed checkout, and
-    MONKEYBOT_UPDATE_MODE=prompt|check|off restores the old behavior.
+    Startup never pulls silently anymore: applying an update needs the
+    user's explicit confirmation (see _start_background_auto_update and
+    app/update_check.py). Offline keeps the installed checkout.
     """
-    from .auto_update import publish_build_env, run_auto_update
+    from .update_check import check_for_update
 
-    status = run_auto_update(root, platform="windows-desktop", timeout=timeout_seconds)
-    info = publish_build_env(root, status, "windows-desktop")
-    from .auto_update import LABELS
-    commit = status.current_commit if status.current_commit != "unknown" else info["commitShort"]
-    return commit, LABELS.get(status.state, "Update Skipped • Cached")
+    status = check_for_update(root, timeout=timeout_seconds)
+    labels = {
+        "up_to_date": "Up to Date",
+        "update_available": "Update Available",
+        "blocked_dirty": "Update Blocked • Local Changes",
+        "blocked_diverged": "Update Blocked • Diverged",
+        "offline": "Offline • Cached",
+        "not_a_checkout": "Installed • Cached",
+    }
+    return status.current_commit, labels.get(status.state, "Update Skipped • Cached")
+
 
 def _apply_windows_window_icon(icon_path: Path) -> None:
     """Apply the .ico to both Win32 window icon slots after pywebview shows."""
@@ -545,68 +559,39 @@ def _prompt_for_update(window, message: str) -> bool:
         return False
 
 
-def _restart_engine_prompt(window, root: Path) -> None:
-    """One restart click finishes an auto-update applied mid-session."""
-    from .auto_update import engine_parity
-
-    matches, running, checkout = engine_parity(BASE_URL, root)
-    if matches is not False:
-        _show_update_toast(window)
-        return
-    message = (
-        f"Update installed ({checkout['buildId']}). The running engine is "
-        f"still on {running.get('runningBuildId') or running.get('buildId') if running else 'an older build'}."
-    )
-    if _prompt_for_update(window, message):
-        token = os.environ.get("MONKEY_BOT_API_TOKEN", "")
-        try:
-            request = urllib.request.Request(
-                f"{BASE_URL}/api/system/restart-engine", data=b"{}", method="POST",
-                headers={"Authorization": f"Bearer {token}",
-                         "Content-Type": "application/json"},
-            )
-            urllib.request.urlopen(request, timeout=3.0).read()
-            logging.info("Engine restart requested after auto-update.")
-        except Exception:
-            logging.exception("Engine restart request failed; restart MonkeyBot manually.")
-            _show_update_toast(window)
-    else:
-        _show_update_toast(window)
-
-
 def _start_background_auto_update(root: Path, window, platform: str = "desktop") -> None:
-    """Check after the window is visible, then keep checking periodically.
+    """Check after the window is visible; prompt before any pull.
 
-    MONKEYBOT_UPDATE_MODE: "auto" (default — clean fast-forward pulls
-    itself, then one restart click relaunches the engine), "prompt",
-    "check" (log/toast only), or "off". The pull is fast-forward only
-    and refuses a dirty or diverged tree (app/update_check.py).
+    MONKEYBOT_UPDATE_MODE: "prompt" (default), "check" (log/toast only),
+    or "off". The pull itself is fast-forward only and refuses a dirty
+    or diverged tree (app/update_check.py).
     """
-    from .auto_update import resolve_mode, start_periodic_auto_update
-
-    mode = resolve_mode()
+    mode = os.environ.get("MONKEYBOT_UPDATE_MODE", "prompt").strip().lower()
     if mode == "off":
         return
     def update() -> None:
         try:
-            from .auto_update import publish_build_env, run_auto_update
+            from .update_check import apply_update, check_for_update
 
-            status = run_auto_update(
-                root, mode=mode, platform=platform,
-                confirm=lambda st: _prompt_for_update(window, st.message),
-            )
-            publish_build_env(root, status, platform)
-            if status.state == "applied":
-                _restart_engine_prompt(window, root)
-            elif status.update_available:
-                os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Blocked"
+            status = check_for_update(root)
+            logging.info("%s update check: %s", platform, status.message)
+            if status.state != "update_available":
+                if status.update_available:
+                    os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Blocked"
+                return
+            os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Available"
+            if mode == "check" or not _prompt_for_update(window, status.message):
+                logging.info("%s update available; waiting for user confirmation.", platform)
+                return
+            result = apply_update(root, confirmed=True)
+            logging.info("%s update apply: %s", platform, result.message)
+            if result.state == "applied":
+                os.environ["MONKEY_BOT_DESKTOP_COMMIT"] = result.current_commit
+                os.environ["MONKEY_BOT_DESKTOP_UPDATE_STATUS"] = "Update Installed"
+                _show_update_toast(window)
         except Exception:
             logging.getLogger(__name__).exception("%s background auto-update failed.", platform)
     threading.Thread(target=update, name=f"monkeybot-{platform}-auto-update", daemon=True).start()
-    start_periodic_auto_update(
-        root, platform=platform,
-        on_applied=lambda status: _restart_engine_prompt(window, root),
-    )
 
 def _watch_api_and_load(window, base_url: str, commit_hash: str, timeout_seconds: float = 25.0) -> None:
     """Poll health every 50ms and swap the splash for the live deck when ready."""
@@ -645,12 +630,10 @@ def run_desktop() -> int:
     os.chdir(root)
     sys.path.insert(0, str(root))
     log_path = _LOG_PATH
-    logging.basicConfig(
-        filename=log_path,
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        encoding="utf-8",
-    )
+    # Rotating structured JSON log (redacted before writing) instead of
+    # the old append-forever plain-text launcher log.
+    from .log_files import configure_file_logging
+    configure_file_logging(_LOG_DIR, filename=_LOG_PATH.name)
     if os.name != "nt":
         raise RuntimeError("app.desktop_launcher is the Windows launcher; use app.linux_desktop_launcher on Linux.")
     commit_hash = _resolved_commit()
@@ -668,13 +651,6 @@ def run_desktop() -> int:
         if callback_port not in (None, 8000):
             raise RuntimeError("Windows MonkeyBot Desktop is locked to http://localhost:8000; update DISCORD_REDIRECT_URI to use port 8000.")
         BASE_URL = "http://localhost:8000"
-        # Auto-update FIRST: pull a clean fast-forward before any engine
-        # starts or is attached to, so this launch runs the latest build.
-        try:
-            commit_hash, _update_status = _auto_update_repository(root)
-            logging.info("Auto-update: checkout %s • %s", commit_hash, _update_status)
-        except Exception:
-            logging.exception("Pre-start auto-update failed; running installed build.")
         # Reuse the already-running engine (Desktop, MultiPlayer, or Universe)
         # instead of trying to bind port 8000 a second time.
         try:
@@ -685,18 +661,6 @@ def run_desktop() -> int:
         if api_already_running:
             PORT, listener = 8000, None
             logging.info("Attaching to existing MonkeyBot API at %s", BASE_URL)
-            try:
-                from .auto_update import engine_parity
-                _matches, _running, _checkout = engine_parity(BASE_URL, root)
-                if _matches is False:
-                    logging.warning(
-                        "Running engine build %s != checkout %s; background "
-                        "auto-update will offer an engine restart.",
-                        (_running or {}).get("runningBuildId"), _checkout["buildId"])
-                elif _matches is None:
-                    logging.warning("Engine build parity unproven (unknown commit).")
-            except Exception:
-                logging.exception("Engine parity check failed.")
         else:
             PORT, listener = _bind_available_local_port(8000, 8000)
         os.environ["MONKEY_BOT_PORT"] = str(PORT)

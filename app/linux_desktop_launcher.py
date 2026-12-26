@@ -22,24 +22,33 @@ STARTUP_TIMEOUT_SECONDS = 5.0
 
 
 def _auto_update_repository(root: Path, timeout: float = 5.0) -> tuple[str, str]:
-    """Auto-update before the engine starts (Beard rule 2026-12-25).
+    """Check for an update without changing the checkout.
 
-    Default mode ``auto``: a clean fast-forward is pulled now, so the
-    Uvicorn subprocess and Qt window that start next already run the
-    latest build — Linux never lags the browser. Dirty/diverged trees
-    block, offline keeps the installed checkout, and
-    MONKEYBOT_UPDATE_MODE=prompt|check|off restores check-only.
+    Startup never pulls silently: when an update exists the user applies
+    it explicitly with ``python -m app.update_check --apply`` (prompted,
+    fast-forward only, dirty/diverged trees refused). Offline keeps the
+    installed checkout. Set MONKEYBOT_UPDATE_MODE=off to skip the check.
     """
-    from .auto_update import LABELS, publish_build_env, run_auto_update
-
+    if os.environ.get("MONKEYBOT_UPDATE_MODE", "prompt").strip().lower() == "off":
+        return "unknown", "Update Check Off"
     try:
-        status = run_auto_update(root, platform="linux-desktop", timeout=timeout)
+        from .update_check import check_for_update
+
+        status = check_for_update(root, timeout=timeout)
     except Exception as exc:
-        logging.info("Linux desktop auto-update unavailable; using cached checkout: %s", exc)
+        logging.info("Linux desktop update check unavailable; using cached checkout: %s", exc)
         return "unknown", "Offline • Cached"
-    info = publish_build_env(root, status, "linux-desktop")
-    commit = status.current_commit if status.current_commit != "unknown" else info["commitShort"]
-    return commit, LABELS.get(status.state, "Update Skipped • Cached")
+    logging.info("Linux desktop update check: %s", status.message)
+    labels = {
+        "up_to_date": "Up to Date",
+        "update_available": "Update Available",
+        "blocked_dirty": "Update Blocked • Local Changes",
+        "blocked_diverged": "Update Blocked • Diverged",
+        "offline": "Offline • Cached",
+        "not_a_checkout": "Installed • Cached",
+    }
+    return status.current_commit, labels.get(status.state, "Update Skipped • Cached")
+
 
 def _port_is_open(port: int = PORT) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -164,10 +173,8 @@ def run_desktop() -> int:
 
     log_path = Path.home() / ".local" / "share" / "MonkeyBot" / "linux-launcher.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(
-        filename=log_path, level=logging.INFO, force=True,
-        format="%(asctime)s %(levelname)s %(threadName)s %(message)s",
-    )
+    from app.log_files import configure_file_logging
+    configure_file_logging(log_path.parent, filename=log_path.name)
     logging.info("Starting MonkeyBot Linux Desktop from %s", ROOT)
 
     server = None
@@ -176,7 +183,9 @@ def run_desktop() -> int:
         commit, update_status = _auto_update_repository(ROOT)
         logging.info("Desktop checkout %s • %s", commit, update_status)
         _stop_stale_port_process(PORT)
-        server_log = open(log_path, "a", encoding="utf-8", buffering=1)
+        # Uvicorn stdout is not appended to the rotating log file (that
+        # would defeat rotation); app logs land in logs/monkeybot.log.
+        server_log = subprocess.DEVNULL
         command = [
             sys.executable, "-m", "uvicorn", "app.main:app",
             "--host", "127.0.0.1", "--port", str(PORT),
@@ -188,18 +197,15 @@ def run_desktop() -> int:
             stdin=subprocess.DEVNULL, stdout=server_log,
             stderr=subprocess.STDOUT, close_fds=True,
         )
-        server_log.close()
         server_log = None
 
         _wait_for_api(timeout=STARTUP_TIMEOUT_SECONDS, server=server)
         logging.info("Local API returned HTTP 200; opening %s", BASE_URL)
-        return _launch_qt_window(f"{BASE_URL}/?v={commit}")
+        return _launch_qt_window(BASE_URL)
     except Exception:
         logging.exception("MonkeyBot Linux Desktop failed to start.")
         raise
     finally:
-        if server_log is not None:
-            server_log.close()
         if server is not None and server.poll() is None:
             logging.info("Stopping local Uvicorn process.")
             server.terminate()
