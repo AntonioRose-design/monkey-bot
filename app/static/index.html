@@ -2803,14 +2803,16 @@ async function launchAndRun(id){
   toast('Ant Legion launched. Queue remains paused: '+error.message);
  }
 }
+const stopInstanceBusy=new Set();
 async function stopInstance(id){
+ if(stopInstanceBusy.has(id))return;
+ stopInstanceBusy.add(id);
  try{
   const result=await api('/api/instances/'+encodeURIComponent(id)+'/stop',{method:'POST'});
-  toast(result.rotation_queue_stopped
-   ?'LDPlayer stopped. The shared rotation queue was also stopped, including its other selected slots.'
-   :(result.message||'Emulator stopped.'));
+  toast(result.message||(result.emulator_closed?'Emulator stopped.':'Routines stopped; emulator left running.'));
   await refreshFleet();await refreshScreen();await refreshRotationStatus();
  }catch(error){toast('Stop failed: '+error.message)}
+ finally{stopInstanceBusy.delete(id)}
 }
 async function queueSelected(){
  if(!selectedInstanceId){toast('Select a fleet slot first.');return}
@@ -2835,7 +2837,7 @@ async function toggleRotationPause(){
  catch(error){toast(error.message)}
 }
 async function stopRotation(){
- try{rotationStatus=await api('/api/rotation/stop',{method:'POST'});await refreshRotationStatus();toast('Rotation stop requested; active slots are closing.')}
+ try{rotationStatus=await api('/api/rotation/stop',{method:'POST'});await refreshRotationStatus();toast('Rotation stop requested; routines are stopping and character-slot emulators stay running.')}
  catch(error){toast(error.message)}
 }
 
