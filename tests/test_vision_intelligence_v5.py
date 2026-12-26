@@ -126,9 +126,14 @@ def test_detect_ant_legion_update_required_captures_monkey_emulator_guest_via_ad
         "instances": [{"id": "emu-1", "adb_port": 5555, "adb_serial": "127.0.0.1:5555"}],
     })
     captured = {}
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48)).save(buf, format="PNG")
+    frame = buf.getvalue()
     def fake_run(argv, **kwargs):
         captured["argv"] = argv
-        return types.SimpleNamespace(returncode=0, stdout=b"frame")
+        return types.SimpleNamespace(returncode=0, stdout=frame)
     monkeypatch.setattr(process_utils, "run_hidden", fake_run)
 
     result = v5.detect_ant_legion_update_required("emu-1")

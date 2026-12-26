@@ -306,9 +306,8 @@ class CharacterSwitcher:
         return result.stdout or b""
 
     def _capture(self, instance_id: str, adb_path: str, adb_serial: str) -> dict[str, Any]:
-        png = self._adb(adb_path, adb_serial, "exec-out", "screencap", "-p", timeout=15)
-        if not isinstance(png, bytes) or not png.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise RuntimeError("ADB did not return a valid screenshot for character OCR.")
+        from .adb_transport import capture_png
+        png = capture_png(adb_path, adb_serial, timeout=15)
         try:
             import pytesseract
             from pytesseract import Output
