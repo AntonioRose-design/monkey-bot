@@ -112,7 +112,7 @@
     },
     {
       "badge": "Improved",
-      "body": "What's New now updates automatically by default, newest first, with one entry per universe. Alliance Hub, Alliance Tasks, and bubble protection now earn proof credit only for real outcomes: a verified gift claim or proven help, a verified tech donation, or a real bubble activation. Nothing-pending, already-done, and bubble skips are honest neutrals with no credit, and taps alone never count. Included in this build; it counts as proven only after clean bot runs on a real setup.",
+      "body": "What's New now updates automatically by default, newest first, with one entry per universe. Alliance Hub, Alliance Tasks, and bubble protection now earn proof credit only for real outcomes: a verified gift claim or proven help, a verified tech donation, or a real bubble activation. Nothing-pending, already-done, and bubble skips are honest neutrals with no credit, and taps alone never count. Screen capture now proves every frame is a complete picture before a routine trusts it, retries cut-off frames on its own, and fails with a clear named reason instead of acting blind. Included in this build; it counts as proven only after clean bot runs on a real setup.",
       "curated": true,
       "date": "2026-12-26",
       "status": "merged-not-live-proven",

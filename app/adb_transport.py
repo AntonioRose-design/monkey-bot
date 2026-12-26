@@ -124,6 +124,150 @@ def canonical_adb_serial(serial):
     return text
 
 
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_IEND_TRAILER = b"\x00\x00\x00\x00IEND\xaeB`\x82"
+ADB_CAPTURE_TRUNCATED = "adb_capture_truncated"
+_CAPTURE_LOCKS = {}
+_CAPTURE_LOCKS_GUARD = threading.RLock()
+_CAPTURE_BACKOFF_SECONDS = (0.25, 0.5)
+
+
+class AdbCaptureError(RuntimeError):
+    """Named, evidenced screen-capture failure (fail closed, no blind taps)."""
+
+    def __init__(self, message, *, code=ADB_CAPTURE_TRUNCATED, byte_count=0,
+                 tail_hex="", transport="", attempts=0):
+        super().__init__(message)
+        self.code = code
+        self.byte_count = byte_count
+        self.tail_hex = tail_hex
+        self.transport = transport
+        self.attempts = attempts
+
+
+def validate_png_bytes(data):
+    """Return data only if it is a complete, fully decodable PNG.
+
+    Header-only checks let truncated ADB streams through to PIL load()
+    deep inside routines, where they died as generic decode errors.
+    Completeness is proven here: signature + IEND trailer + full decode
+    with truncated-image loading never enabled.
+    """
+    raw = bytes(data or b"")
+    if not raw.startswith(PNG_SIGNATURE):
+        raise ValueError("missing PNG signature")
+    if not raw.endswith(PNG_IEND_TRAILER):
+        raise ValueError("missing PNG IEND trailer (truncated stream)")
+    import io
+    from PIL import Image, ImageFile
+    previous = ImageFile.LOAD_TRUNCATED_IMAGES
+    try:
+        ImageFile.LOAD_TRUNCATED_IMAGES = False
+        with Image.open(io.BytesIO(raw)) as image:
+            image.load()
+    except Exception as exc:
+        raise ValueError(f"PNG decode failed: {exc}") from exc
+    finally:
+        ImageFile.LOAD_TRUNCATED_IMAGES = previous
+    return raw
+
+
+def _capture_lock_for(serial):
+    with _CAPTURE_LOCKS_GUARD:
+        lock = _CAPTURE_LOCKS.get(serial)
+        if lock is None:
+            lock = threading.RLock()
+            _CAPTURE_LOCKS[serial] = lock
+        return lock
+
+
+def capture_png(adb_path, serial, timeout=15, *, attempts=3,
+                socket_client=None, subprocess_runner=None, sleeper=None):
+    """The one ADB screen-capture path for every caller (Beard, 2026-12-26).
+
+    A partial/empty socket stream used to be returned as success and die
+    later as a generic decode error, poisoning routine after routine.
+    Now: one screencap in flight per guest (per-serial lock), bounded
+    retries alternating socket -> subprocess exec-out, completeness
+    validated inside the retry loop, device-not-found/offline/version
+    mismatch reconnects, and exhaustion raises the named
+    [adb_capture_truncated] failure with byte-count/tail/transport
+    evidence instead of returning partial bytes.
+    """
+    from .adb_stability import (
+        ADB_SERVER_VERSION_MISMATCH, RETRYABLE_CODES, classify_adb_error,
+    )
+    canonical = canonical_adb_serial(serial)
+    sleep = sleeper or time.sleep
+    total_attempts = max(1, int(attempts))
+    with _capture_lock_for(canonical):
+        last_detail = "no capture attempt ran"
+        last_bytes = b""
+        last_transport = ""
+        last_classified = None
+        server_restarted = False
+        for attempt in range(total_attempts):
+            transport = "socket" if attempt % 2 == 0 else "subprocess"
+            last_transport = transport
+            data = b""
+            detail = ""
+            try:
+                if transport == "socket":
+                    client = socket_client or ADBSocketClient(
+                        adb_path=str(adb_path), timeout=float(timeout))
+                    data = client.execute(canonical, "screencap -p",
+                                          timeout=timeout) or b""
+                else:
+                    if subprocess_runner is None:
+                        from .process_utils import run_hidden
+                        runner = run_hidden
+                    else:
+                        runner = subprocess_runner
+                    result = runner(
+                        [str(adb_path), "-s", canonical,
+                         "exec-out", "screencap", "-p"],
+                        capture_output=True, timeout=timeout, check=False)
+                    data = result.stdout or b""
+                    if getattr(result, "returncode", 0) != 0:
+                        stderr = result.stderr or b""
+                        detail = (stderr.decode("utf-8", "replace")
+                                  if isinstance(stderr, bytes)
+                                  else str(stderr)).strip()
+                        raise RuntimeError(
+                            detail or "ADB screencap exited non-zero")
+                return validate_png_bytes(data)
+            except Exception as exc:  # transport, timeout, or validation
+                last_bytes = bytes(data or b"")
+                detail = detail or str(exc).strip() or exc.__class__.__name__
+                if isinstance(exc, ValueError) and last_bytes:
+                    detail = f"invalid PNG ({exc})"
+                last_detail = detail
+                code = classify_adb_error(detail)
+                if code in RETRYABLE_CODES:
+                    last_classified = (code, detail)
+                    if attempt < total_attempts - 1:
+                        restart = (code == ADB_SERVER_VERSION_MISMATCH
+                                   and not server_restarted)
+                        server_restarted = server_restarted or restart
+                        reconnect_adb(str(adb_path), canonical, code,
+                                      restart_server=restart)
+                if attempt < total_attempts - 1:
+                    sleep(_CAPTURE_BACKOFF_SECONDS[
+                        min(attempt, len(_CAPTURE_BACKOFF_SECONDS) - 1)])
+        if last_classified is not None:
+            code, detail = last_classified
+            raise RuntimeError(f"[{code}] {detail[:300]}")
+        tail_hex = last_bytes[-16:].hex()
+        raise AdbCaptureError(
+            f"[{ADB_CAPTURE_TRUNCATED}] ADB screen capture returned no "
+            f"complete PNG after {total_attempts} attempts "
+            f"(bytes={len(last_bytes)} tail={tail_hex or 'none'} "
+            f"transport={last_transport}): {last_detail[:200]}",
+            byte_count=len(last_bytes), tail_hex=tail_hex,
+            transport=last_transport, attempts=total_attempts)
+
+
 _CLIENTS = {}
 _MAX_CACHED_CLIENTS = 64
 _CLIENTS_LOCK = threading.RLock()

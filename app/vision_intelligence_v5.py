@@ -73,14 +73,10 @@ def detect_ant_legion_update_required(instance_id: str) -> dict[str, Any]:
             if not adb_path:
                 raise RuntimeError("MonkeyBot could not resolve its existing ADB executable.") from ldplayer_error
             serial = str(guest.get("adb_serial") or f"127.0.0.1:{int(guest['adb_port'])}")
-            from .process_utils import run_hidden
-            captured = run_hidden(
-                [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
-                capture_output=True, timeout=15, check=False,
-            )
-            if captured.returncode != 0 or not captured.stdout:
-                raise RuntimeError("ADB could not capture the Monkey Emulator guest screen.") from ldplayer_error
-            raw = captured.stdout
+            from . import process_utils
+            from .adb_transport import capture_png
+            raw = capture_png(adb_path, serial, timeout=15,
+                              subprocess_runner=process_utils.run_hidden)
         image = _screen_from_bytes(raw).convert("RGB")
         regions, screen_text, ocr_status = _ocr_scan(image)
     except Exception as exc:

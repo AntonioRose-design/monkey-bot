@@ -415,8 +415,6 @@ class AutoHarvester:
         self._button_keys: set[tuple[str, str]] = set()
         self._library_bytes = 0
         self._lock = threading.RLock()
-        self._adb_clients: dict[str, Any] = {}
-        self._adb_clients_lock = threading.RLock()
         # Facade-owned frame cache (PR 2): unchanged frames within the
         # TTL skip OCR; fingerprint keying means a changed frame can
         # never serve stale regions.  Per-instance keys preserve the
@@ -797,75 +795,18 @@ class AutoHarvester:
             for line in (result.stdout or "").splitlines())
 
     def _capture_png(self, adb_path: str, adb_serial: str | int) -> bytes:
-        """Capture a raw PNG from the instance's canonical ADB serial.
+        """Capture a complete PNG via the one validated capture path.
 
-        Reconnects with backoff on device-not-found/offline/server-version
-        mismatch instead of failing the routine on the first transient.
+        Truncated/empty/corrupt streams retry inside capture_png and
+        exhaustion raises [adb_capture_truncated]; partial bytes never
+        reach OCR or a routine (Beard, 2026-12-26).
         """
-        from .adb_stability import (
-            ADB_SERVER_VERSION_MISMATCH, RECONNECT_BACKOFF_SECONDS,
-            RETRYABLE_CODES, canonical_serial_for, classify_adb_error,
-        )
-        from .adb_transport import canonical_adb_serial
-        serial = canonical_adb_serial(canonical_serial_for(adb_path, self._serial(adb_serial)))
-        server_restarted = False
-        for attempt in range(3):
-            try:
-                return self._capture_png_once(adb_path, serial)
-            except RuntimeError as exc:
-                code = classify_adb_error(str(exc))
-                if code not in RETRYABLE_CODES or attempt == 2:
-                    if code and not str(exc).startswith(f"[{code}]"):
-                        raise RuntimeError(f"[{code}] {exc}") from exc
-                    raise
-                from .adb_transport import reconnect_adb
-                restart = (
-                    code == ADB_SERVER_VERSION_MISMATCH and not server_restarted)
-                server_restarted = server_restarted or restart
-                reconnect_adb(adb_path, serial, code, restart_server=restart)
-                time.sleep(RECONNECT_BACKOFF_SECONDS[attempt])
-        raise RuntimeError("[adb_unreachable] ADB screen capture failed.")
-
-    def _capture_png_once(self, adb_path: str, serial: str) -> bytes:
-        try:
-            from .adb_transport import ADBSocketClient
-            with self._adb_clients_lock:
-                client = self._adb_clients.get(serial)
-                if client is None:
-                    client = ADBSocketClient(adb_path=adb_path, timeout=15.0)
-                    self._adb_clients[serial] = client
-            try:
-                # Use the ADB server socket first. Keep the established run_hidden
-                # subprocess path as the compatibility fallback (and for callers
-                # that mock or wrap the platform ADB launcher).
-                output = client.execute(serial, "screencap -p", timeout=15)
-                result = subprocess.CompletedProcess(
-                    [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
-                    0, output, b"",
-                )
-            except (OSError, RuntimeError, ConnectionError, ValueError):
-                result = run_hidden(
-                    [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
-                    capture_output=True, timeout=15, check=False,
-                )
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError("ADB screen capture timed out.") from exc
-        except OSError as exc:
-            raise RuntimeError("ADB could not capture this emulator screen.") from exc
-        data = result.stdout or b""
-        if result.returncode != 0 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            detail0 = (result.stderr or b"").decode("utf-8", errors="replace").lower()
-            if any(m in detail0 for m in ("not found", "offline", "no devices",
-                                          "doesn't match", "does not match")):
-                self._adb_connect(adb_path, serial)
-                result = run_hidden(
-                    [adb_path, "-s", serial, "exec-out", "screencap", "-p"],
-                    capture_output=True, timeout=15, check=False)
-                data = result.stdout or b""
-        if result.returncode != 0 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            detail = (result.stderr or b"").decode("utf-8", errors="replace").strip()
-            raise RuntimeError(detail[:300] or "ADB did not return a valid PNG screen.")
-        return data
+        from .adb_stability import canonical_serial_for
+        from .adb_transport import canonical_adb_serial, capture_png
+        serial = canonical_adb_serial(
+            canonical_serial_for(adb_path, self._serial(adb_serial)))
+        return capture_png(adb_path, serial, timeout=15,
+                           subprocess_runner=run_hidden)
 
     @staticmethod
     def _tesseract_command() -> str | None:
