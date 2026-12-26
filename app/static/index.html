@@ -2002,7 +2002,7 @@ async function reloadCharacterRoster(instanceId){
  try{
   const result=await api('/api/instances/'+encodeURIComponent(instanceId)+'/characters/scan',{method:'POST'});
   await refreshFleet();
-  toast('Saved '+result.discovered+' characters in top-to-bottom order. New Character was not opened.');
+  toast('Saved '+result.discovered+' characters. Main account: '+((result.main_account||[])[1]||'unproven')+'. Scan did not switch characters.');
  }catch(error){toast('Character scan stopped: '+error.message)}
  finally{
   const current=byId('fleetList').querySelector('[data-scan-characters="'+CSS.escape(instanceId)+'"]');
@@ -2790,10 +2790,10 @@ async function launchAndRun(id){
   byId('queueNotice').textContent=queue.message||('Queued '+queue.queued_count+' routine(s).');
   if(queue.character_rotation){
    byId('queueSummary').textContent=queue.execution_started?
-    'Ordered character rotation running • '+queue.character_count+' selected character(s) • top-to-bottom execution.':
-    'Ordered character rotation QUEUED, not running yet ['+(queue.failure_code||'queued')+'] • '+queue.character_count+' selected character(s) • BOT OFF until admitted.';
+    'Character rotation running • '+queue.character_count+' selected character(s) • main account first, switch only after all selected routines succeed.':
+    'Character rotation QUEUED, not running yet ['+(queue.failure_code||'queued')+'] • '+queue.character_count+' selected character(s) • BOT OFF until admitted.';
    await refreshRotationStatus();await refreshFleet();
-   toast(queue.execution_started?'Ant Legion is open. Ordered character rotation started for '+queue.character_count+' character(s).':'Ant Legion is open. '+(queue.message||'Rotation queued but not running yet.'));
+   toast(queue.execution_started?'Ant Legion is open. Character rotation started (main account first) for '+queue.character_count+' character(s).':'Ant Legion is open. '+(queue.message||'Rotation queued but not running yet.'));
    return;
   }
   byId('queueSummary').textContent=queue.queued_count+' due routine(s) queued. '+(queue.execution_started?'Direct Windows ADB runtime is active.':'NOT running yet ['+(queue.failure_code||'queued')+'] — waiting for a runtime.');

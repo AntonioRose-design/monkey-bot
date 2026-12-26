@@ -46,7 +46,7 @@ from .rotation_scheduler import rotation_scheduler
 from .self_healing_auto import AutoAdbHealer, auto_heal_enabled, auto_heal_interval
 from .self_healing_repair import read_self_heal_audit, repair_adb_target
 from .beta_auth import is_compromised_beta_access_key, resolve_beta_access_key, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
-from .character_switcher import CharacterSwitcher, character_key
+from .character_switcher import CharacterSwitcher, character_key, summarize_scan_roster
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
@@ -2876,7 +2876,11 @@ def rescan_instance_characters(instance_id: str):
             str(instance["console_path"]), int(instance["emulator_index"]),
             adb_path=adb_path, known_serial=instance["endpoint"], timeout=20,
         )
+        # Scan only logs the roster + active main account; it never
+        # switches characters.  Exactly one active exact identity must
+        # be proven or the previous roster stays untouched.
         discovered = CharacterSwitcher().scan_all(instance_id, adb_path, adb_serial)
+        summary = summarize_scan_roster(discovered)
     except Exception as exc:
         logging.getLogger(__name__).exception("Manage Char. scan failed for %s", instance_id)
         raise HTTPException(409, f"Character discovery stopped safely: {str(exc)[:300]}") from exc
@@ -2914,10 +2918,22 @@ def rescan_instance_characters(instance_id: str):
                    (checked_at, checked_at, instance_id))
         rows = db.execute("""SELECT * FROM instance_characters
             WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    record_execution_log(
+        instance_id, "Scan Characters", "SUCCESS",
+        "[scan_characters_main_account] Main emulator account is "
+        f"{summary['main_account'][1]} ({summary['main_account'][0]}); "
+        "roster: " + "; ".join(
+            f"{name} ({state})" for state, name in summary["roster"])
+        + ". Scan saved the roster without switching characters or "
+        "closing the emulator.")
     return {
         "instance_id": instance_id,
         "discovered": len(saved_ids),
         "characters": [_character_response(row) for row in rows],
+        "main_account": summary["main_account"],
+        "roster": summary["roster"],
+        "switched": False,
+        "emulator_closed": False,
         "reached_new_character_sentinel": True,
     }
 
@@ -3157,7 +3173,7 @@ def _character_rotation_response(instance_id: str, character_count: int,
             "message": (
                 "This LDPlayer slot is already participating in the ordered "
                 "character rotation." if already else
-                f"Ordered top-to-bottom character rotation started for "
+                f"Character rotation started (main account first; switch only after all selected routines succeed) for "
                 f"{character_count} selected character(s)."),
         }
     code = str(admission.get("failure_code")
@@ -3176,14 +3192,14 @@ def _character_rotation_response(instance_id: str, character_count: int,
         "failure_code": code,
         "bot_enabled": False,
         "message": (
-            f"Ordered character rotation QUEUED for {character_count} "
+            f"Character rotation QUEUED (main account first) for {character_count} "
             f"selected character(s) but NOT running yet. {detail}"),
     }
 
 
 @app.post('/api/instances/{instance_id}/start-bot')
 def start_instance_bot(instance_id: str):
-    """Start ordered character rotation when a saved roster exists; otherwise use the legacy profile."""
+    """Start character rotation (main account first) when a saved roster exists; otherwise use the legacy profile."""
     record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating profile, network guard, and due routines.")
     # Launch & Run must use the same ordered character-cycle engine as the
     # explicit rotation queue. Never let a saved roster fall through to the
