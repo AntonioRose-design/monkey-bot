@@ -4411,9 +4411,12 @@ class DirectADBExecutor:
         if building_drawer_visible(image.width, image.height, inspection.get("regions", [])):
             return inspection
         def _opener(frame):
+            # Never the building/construction queue indicator (left rail
+            # queue n/n): tapping it opens the queue panel, strands the
+            # routine, and recovery closed the game (Beard, 2026-12-25).
+            # Only the Build drawer opener itself is a valid target.
             found = self._best_region(frame, (
-                "Building", "Buildings", "Build", "Construction",
-                "Construction Queue", "Building Queue", "Queue"))
+                "Building", "Buildings", "Build", "Construction"))
             if found is not None and self._in_commander_avatar_zone(frame, found):
                 return None
             return found
@@ -4449,7 +4452,7 @@ class DirectADBExecutor:
                                  if isinstance(r, dict) and r.get("label"))
             raise RuntimeError(
                 "[building_drawer_opener_not_found] No OCR-confirmed "
-                "Building / Construction / Queue drawer opener was visible "
+                "Building / Construction drawer opener was visible "
                 f"after recapture + More; observed [{observed}]. No blind tap.")
         after = self._tap_verified_region(
             instance_id, routine_label, adb_path, adb_serial,

@@ -98,6 +98,14 @@ CONTRACTS["building_upgrading"].update(
 _DRAWER_ANCHORS = ("manage characters", "construction queue", "building list")
 _FORBIDDEN_TARGET_RE = re.compile(
     r"\b(train now|heal now|instant|speed up now|buy now|top up)\b")
+# Exact queue-indicator labels are never tap targets: the left-rail
+# building/construction queue opens the queue panel, not a drawer, and
+# Train Ants tapping it closed the game on recovery (Beard, 2026-12-25).
+# Exact "Train" (green timer) and "Build" (drawer) stay allowed.
+_FORBIDDEN_EXACT_TARGETS = frozenset({
+    "queue", "building queue", "construction queue", "build queue",
+    "exit game", "quit game",
+})
 _DURATION = r"\d+\s*(?:min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)"
 _SPEED_ROW_RE = re.compile(
     rf"\b({_DURATION})\b.*"
@@ -220,6 +228,8 @@ def filter_tap_targets(candidates: list[dict[str, Any]] | None,
                 or "badge" in label or "red dot" in label):
             continue
         if _FORBIDDEN_TARGET_RE.search(label):
+            continue
+        if label in _FORBIDDEN_EXACT_TARGETS:
             continue
         if not allow_commander:
             x, y = cand.get("x_pct"), cand.get("y_pct")
