@@ -213,7 +213,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Already open — refresh this page</small></span></button>
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Find emulators already on this PC</small></span></button>
   <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Copy the game from an emulator on this PC</small></span></button>
-  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Open MonkeyBot release notes</small></span></button>
+  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>What's New</b><small>Monkey MultiPlayer updates</small></span></button>
   </div><div class="quick-actions-section">Universe Portal</div><div class="quick-actions-grid"><button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · 1 · MonkeyBot</b><small>Open MonkeyBot Desktop</small></span></button>
   <button type="button" data-quick-action="switch-multiplayer"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · 2 · Monkey MultiPlayer</b><small>Open the instance manager</small></span></button>
   <button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · 3 · AccountMaster</b><small>Open the Universe portal</small></span></button>
@@ -970,7 +970,6 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
    if(actionName==='auto-setup-emulator'){$('autoSetup').click();return}
    if(actionName==='scan-pc-emulators'){$('discover').click();return}
    if(actionName==='sync-ant-legion-apk'){$('syncApk').click();return}
-   if(actionName==='open-whats-new'){window.open('http://localhost:8000/','_blank','noopener,noreferrer');status.textContent='Opened MonkeyBot Desktop. Use its What’s New control.';return}
    const urls={'switch-accountmaster':'https://accountmaster.pages.dev/','switch-ant-meta':'https://accountmaster.pages.dev/ant-meta/index.html','switch-monkeybot':'http://localhost:8000/','switch-multiplayer':'http://localhost:8000/?view=multiplayer'};
    if(urls[actionName]){window.location.assign(urls[actionName]);return}
   }catch(error){status.textContent=error.message||'Quick Action failed.'}

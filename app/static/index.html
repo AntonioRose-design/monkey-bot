@@ -669,7 +669,6 @@ body.simple-mode .rotation-controls,body.simple-mode #queueSelected{display:none
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Find emulators already on this PC</small></span></button>
   <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Copy the game from an emulator on this PC</small></span></button>
   
-  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Review shipped desktop updates</small></span></button>
  </div>
  <div class="quick-actions-section">Universe Portal</div>
  <div class="quick-actions-grid">
@@ -1278,8 +1277,7 @@ async function runQuickAction(action){
    const result=await api('/api/monkey-emulator/extract-local-apk',{method:'POST',body:JSON.stringify({install:true})});
    status.textContent=result.message||'Local Ant Legion APK extraction/install requested.';
    await refreshMonkeyEmulator();
-  }else if(action==='open-whats-new'){closeQuickActions();openWhatsNew();return}
-  else if(action==='switch-accountmaster'){window.location.assign('https://accountmaster.pages.dev/')}
+  }else if(action==='switch-accountmaster'){window.location.assign('https://accountmaster.pages.dev/')}
   else if(action==='switch-ant-meta'){window.location.assign('https://accountmaster.pages.dev/ant-meta/index.html')}
   else if(action==='switch-monkeybot'){window.open('http://localhost:8000/','_blank','noopener,noreferrer')}
   else if(action==='switch-multiplayer'){window.open('http://localhost:8000/?view=multiplayer','_blank','noopener,noreferrer')}
@@ -3367,7 +3365,7 @@ document.querySelectorAll('[data-center-tab]').forEach(function(button){button.a
 byId('quickActionsButton').addEventListener('click',openQuickActions);
 byId('closeQuickActions').addEventListener('click',closeQuickActions);
 byId('quickActionsModal').addEventListener('click',function(event){if(event.target===byId('quickActionsModal'))closeQuickActions()});
-byId('quickActionsModal').addEventListener('click',function(event){const button=event.target.closest('[data-quick-action]');if(!button)return;const action=button.dataset.quickAction;if(action==='open-whats-new'){runQuickAction(action);return}if(action.startsWith('switch-')){runQuickAction(action);return}runQuickAction(action)});
+byId('quickActionsModal').addEventListener('click',function(event){const button=event.target.closest('[data-quick-action]');if(!button)return;runQuickAction(button.dataset.quickAction)});
 document.addEventListener('keydown',function(event){if((event.ctrlKey||event.metaKey)&&String(event.key).toLowerCase()==='k'){event.preventDefault();openQuickActions()}if(event.key==='Escape'&&byId('quickActionsModal').classList.contains('is-open'))closeQuickActions()});
 byId('ghostRuntimeButton').addEventListener('click',()=>runQuickAction('auto-setup-emulator'));
 byId('refreshMonkeyEmu').addEventListener('click',async()=>{const b=byId('refreshMonkeyEmu');b.disabled=true;b.textContent='Checking setup…';try{await refreshMonkeyEmulator();toast('Prerequisites refreshed.')}catch(e){byId('monkeyEmuMessage').textContent=e.message||String(e);toast('Prerequisite refresh failed: '+(e.message||e))}finally{b.disabled=false;b.textContent='Check setup again'}});
