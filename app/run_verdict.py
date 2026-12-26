@@ -20,6 +20,79 @@ from pathlib import Path
 
 HEARTBEAT_STALL_SECONDS = 45.0
 PROVEN_STREAK = 3
+ZERO_ACTION_LABEL = "zero_action_not_proven"
+CAPTURE_TRUNCATED_LABEL = "capture_truncated"
+
+# Result fields that prove the bot actually did work.  A routine may
+# legitimately finish with zero *taps* (Scan Characters reads a roster,
+# Daily Quest claims gold), but a proven success needs some positive
+# action/outcome evidence -- never a bare outcome="success".
+_ACTION_COUNT_FIELDS = (
+    "action_count", "tap_count", "completed_actions", "completed_steps",
+    "gold_claims", "characters_scanned", "help_count", "donations",
+    "alliance_tech_donations", "shop_items_claimed",
+    "milestones_claimed_count", "claims", "visited_count",
+)
+_ACTION_LIST_FIELDS = (
+    "taps", "completed_actions", "outcome_evidence",
+    "visited_tasks", "go_destinations", "characters", "roster",
+    "milestones_claimed",
+)
+_SKIP_MARKERS = (
+    "skipped", "verified_skip", "verified-skip", "zero_action",
+    "already_done_no_claimable", "no_inventory", "inventory_only",
+    "manual_activation_required", "not_enabled", "disabled",
+)
+
+
+def action_evidence_count(result: dict | None) -> int | None:
+    """Positive action/outcome evidence in a routine result.
+
+    Returns the strongest explicit count found, 0 when the result
+    explicitly reports zero/skipped work, or None when it carries no
+    action evidence at all (which is also not proof).
+    """
+    if not isinstance(result, dict) or not result:
+        return None
+    # A skipped run is not proof even if it tapped around first.
+    if result.get("skipped") or str(
+            result.get("status") or "").casefold() in {
+                "skipped", "verified_skip", "zero_action"}:
+        return 0
+    counts: list[int] = []
+    for field in _ACTION_COUNT_FIELDS:
+        value = result.get(field)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)):
+            counts.append(int(value))
+    for field in _ACTION_LIST_FIELDS:
+        value = result.get(field)
+        if isinstance(value, (list, tuple, set)):
+            # A list of skipped/no-op entries is not action evidence.
+            counts.append(sum(
+                1 for item in value
+                if not (isinstance(item, dict) and str(
+                    item.get("status") or "").casefold() in {
+                        "skipped", "no_op", "unverified"})
+                and str(item).casefold() not in {
+                    "skipped", "no_op", "unverified"}))
+    if counts:
+        return max(counts)
+    marker_text = " ".join(
+        str(result.get(field) or "")
+        for field in ("skipped", "reason", "status", "label", "outcome")
+    ).casefold()
+    if result.get("skipped") or result.get("already_done") or any(
+            marker in marker_text for marker in _SKIP_MARKERS):
+        return 0
+    return None
+
+
+def is_zero_action_result(result: dict | None) -> bool:
+    """True when a result cannot prove work: zero or missing evidence."""
+    count = action_evidence_count(result)
+    return count is None or count <= 0
 
 _lock = threading.Lock()
 _heartbeats: dict[str, dict] = {}
@@ -84,12 +157,15 @@ def streak_for(routine_key: str) -> int:
             meta = json.loads(row["metadata_json"] or "{}")
         except Exception:
             meta = {}
-        if row["outcome"] == "success" and meta.get("verdict"):
+        verdict = meta.get("verdict") if isinstance(meta, dict) else None
+        if (row["outcome"] == "success" and isinstance(verdict, dict)
+                and verdict.get("verdict") == "pass"
+                and verdict.get("label") != ZERO_ACTION_LABEL):
             streak += 1
-        elif meta.get("verdict"):
-            break
         else:
-            break  # pre-verdict history never seeds a streak
+            # Any fail / zero-action / pre-verdict history resets: a
+            # streak is consecutive *proven* passes only.
+            break
     return streak
 
 
@@ -106,6 +182,18 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
     delta = (diamonds_after - diamonds_before
              if diamonds_before is not None and diamonds_after is not None else None)
     verdict = "pass" if outcome == "success" else "fail"
+    action_count = action_evidence_count(result)
+    if verdict == "pass" and (
+            label == CAPTURE_TRUNCATED_LABEL
+            or result.get("capture_truncated")):
+        # A truncated capture is never a clean run, however much
+        # partial evidence it carried.
+        verdict, label = "fail", CAPTURE_TRUNCATED_LABEL
+    if verdict == "pass" and (action_count is None or action_count <= 0):
+        # Proof integrity: skipped / verified-skip / zero-action (or a
+        # result with no action evidence at all) is an honest
+        # not-proven outcome, never a clean run toward the streak.
+        verdict, label = "fail", ZERO_ACTION_LABEL
     if verdict == "pass" and delta is not None and delta < 0:
         verdict, label = "fail", "diamond_delta_negative"
     streak = streak_for(routine_key)
@@ -120,6 +208,8 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "diamonds_before": diamonds_before, "diamonds_after": diamonds_after,
         "diamonds_delta": delta, "screenshot": shot,
         "last_step": last_step, "streak_after": streak_after,
+        "action_count": action_count,
+        "proof_credit": verdict == "pass",
         "proven": streak_after >= PROVEN_STREAK,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "delivery": {"state": "not_configured" if not os.environ.get(

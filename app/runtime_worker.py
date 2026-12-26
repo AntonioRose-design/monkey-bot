@@ -5583,7 +5583,8 @@ class DirectADBExecutor:
             instance_id, adb_path, adb_serial, inspection, taps, stop_event)
         if not outcome_evidence:
             raise RuntimeError(
-                "[daily_quest_outcome_unverified] Daily Quest destination "
+                ("[stranded_quest_screen] " if not returned_to_nest else "")
+                + "[daily_quest_outcome_unverified] Daily Quest destination "
                 "was proven but no outcome was: no Go target visited, no "
                 "milestone/shop claim, and no completed-page evidence "
                 f"after scrolling (skipped={skipped}; "
@@ -5611,7 +5612,10 @@ class DirectADBExecutor:
             "verified": bool(returned_to_nest and destination_proof["proven"]),
             "success": bool(returned_to_nest and destination_proof["proven"]),
             "reason": (None if returned_to_nest else
-                       "daily_quest_return_to_nest_unverified"),
+                       "[stranded_quest_screen] Daily Quest finished "
+                       "on the Quest screen and return to the verified "
+                       "Nest HUD could not be proven; routine isolation "
+                       "must recover it before the next routine taps."),
             "already_done": already_done,
             "returned_to_nest": returned_to_nest,
             "destination_proof": destination_proof,
@@ -10087,6 +10091,29 @@ class DirectADBExecutor:
                     "diamond_spend": result.get("diamond_spend"),
                     "screenshot": result.get("screenshot"),
                     "label": result.get("label"),
+                    # Action evidence for the proof verdict: a clean run
+                    # must show work (taps, claims, scans, outcomes),
+                    # not merely outcome="success".  Zero/skipped work
+                    # is labelled zero_action_not_proven by build_verdict
+                    # and never builds a proof streak.
+                    "action_count": result.get("action_count"),
+                    "completed_actions": result.get("completed_actions"),
+                    "completed_steps": result.get("completed_steps"),
+                    "gold_claims": result.get("gold_claims"),
+                    "characters_scanned": result.get("characters_scanned"),
+                    "help_count": result.get("help_count"),
+                    "donations": result.get("donations"),
+                    "alliance_tech_donations": result.get(
+                        "alliance_tech_donations"),
+                    "shop_items_claimed": result.get("shop_items_claimed"),
+                    "outcome_evidence": result.get("outcome_evidence"),
+                    "visited_tasks": result.get("visited_tasks"),
+                    "go_destinations": result.get("go_destinations"),
+                    "milestones_claimed": result.get("milestones_claimed"),
+                    "skipped": result.get("skipped"),
+                    "already_done": result.get("already_done"),
+                    "reason": result.get("reason"),
+                    "status": result.get("status"),
                 }
             self._finish_telemetry_run(context, "success", metadata=metadata)
         _unregister_deadline()

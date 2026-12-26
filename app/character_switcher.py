@@ -193,10 +193,14 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
     state_lines = [(i, line, _state_number(line["text"])) for i, line in enumerate(lines) if _state_number(line["text"])]
     cards: list[dict[str, Any]] = []
     incomplete: list[str] = []
+    truncated: list[str] = []
     used_names: set[tuple[str, str]] = set()
     for state_index, (line_index, state_line, state) in enumerate(state_lines):
         state_top = int(state_line["top"])
         if state_top >= height - 85:
+            # Card clipped by the bottom of the capture: its fields
+            # cannot be proven from this frame.
+            truncated.append(state)
             continue
         next_y = int(state_lines[state_index + 1][1]["top"]) if state_index + 1 < len(state_lines) else height + 1
         card_top, card_bottom = max(0, state_top - 12), min(height, next_y - 8)
@@ -264,7 +268,10 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
     cards.sort(key=lambda item: (item["_state_region"]["top"], item["_state_region"]["left"]))
     for index, card in enumerate(cards):
         card["sort_order"] = index
-    return {"cards": cards, "has_new_character": sentinel, "incomplete_states": incomplete,
+    return {"cards": cards, "has_new_character": sentinel,
+            "incomplete_states": incomplete,
+            "truncated_states": truncated,
+            "capture_truncated": bool(truncated),
             "text": full_text, "lines": lines}
 
 
@@ -1070,8 +1077,11 @@ class CharacterSwitcher:
             if parsed["incomplete_states"] and not parsed["cards"] and not discovered:
                 unresolved = ", ".join(parsed["incomplete_states"][:8])
                 raise RuntimeError(
-                    "Character discovery stopped: OCR could not verify complete State, Character Name, and Queen Level fields for "
-                    + unresolved + ". The previously saved roster was left untouched."
+                    "[capture_truncated] Character discovery stopped: OCR "
+                    "could not verify complete State, Character Name, and "
+                    "Queen Level fields for " + unresolved + ". The "
+                    "previously saved roster was left untouched and the "
+                    "truncated capture was not counted as clean."
                 )
             for card in parsed["cards"]:
                 identity = (card["game_state"], card["character_name"])
@@ -1081,16 +1091,33 @@ class CharacterSwitcher:
                 elif card["is_active"]:
                     discovered[identity]["is_active"] = True
             if parsed["has_new_character"]:
+                # Bottom reached: any incomplete/truncated card whose
+                # state was never resolved complete on an earlier
+                # frame means this capture was cut off -- not clean.
+                unresolved = [
+                    state for state in (
+                        list(parsed.get("incomplete_states") or [])
+                        + list(parsed.get("truncated_states") or []))
+                    if state not in {card_state for card_state, _ in discovered}
+                ]
+                if unresolved:
+                    raise RuntimeError(
+                        "[capture_truncated] Scan reached the New "
+                        "Character sentinel but OCR left incomplete/"
+                        "clipped card(s) unresolved for "
+                        + ", ".join(sorted(set(unresolved))[:8])
+                        + "; roster left untouched and the truncated "
+                        "capture was not counted as clean.")
                 reached_bottom = True
                 break
             no_progress_scrolls = no_progress_scrolls + 1 if len(discovered) == before_count else 0
             if no_progress_scrolls >= 3:
-                raise RuntimeError("[scan_roster_no_progress] Roster scroll found no new characters in 3 scrolls; roster left untouched, emulator not closed.")
+                raise RuntimeError("[capture_truncated] Roster scroll found no new characters in 3 scrolls and never proved the list end; roster left untouched, emulator not closed.")
             inspection = self._scroll_down(adb_path, adb_serial, inspection)
         if not reached_bottom:
-            raise RuntimeError("Discovery did not reach the New Character sentinel; the list was not treated as complete.")
+            raise RuntimeError("[capture_truncated] Discovery did not reach the New Character sentinel; the list was not treated as complete.")
         if not discovered:
-            raise RuntimeError("No complete character cards were OCR-confirmed on Manage Char.")
+            raise RuntimeError("[capture_truncated] No complete character cards were OCR-confirmed on Manage Char.")
         ordered = list(discovered.values())
         for index, character in enumerate(ordered):
             character["sort_order"] = index

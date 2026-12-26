@@ -427,3 +427,32 @@ class MemberLogEvidenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StrandedQuestScreenTests(unittest.TestCase):
+    QUEST_NO_TABS = frame(
+        ["Daily Quest", "Daily Quest Pts", "Milestone", "Reset in"],
+        fingerprint="quest-no-tabs")
+
+    def test_quest_page_without_tabs_recovers_by_back(self):
+        decision = classify_recovery(self.QUEST_NO_TABS)
+        self.assertEqual(decision["screen"], "known_quest_menu")
+        self.assertEqual(decision["action"], "back")
+        self.assertEqual(decision["code"], "stranded_quest_screen")
+        screen = ScriptedScreen([self.QUEST_NO_TABS, HUD])
+        verdict = screen.recover()
+        self.assertTrue(verdict["recovered"])
+        self.assertEqual(screen.backs, 1)
+        self.assertEqual(screen.taps, [])
+
+    def test_daily_quest_copy_alone_never_backs(self):
+        decision = classify_recovery(frame(["Daily Quest"]))
+        self.assertNotEqual(decision["action"], "back")
+
+    def test_quest_back_no_progress_parks_stranded_label(self):
+        screen = ScriptedScreen([self.QUEST_NO_TABS])
+        with self.assertRaises(RoutineIsolationError) as ctx:
+            screen.recover()
+        self.assertEqual(ctx.exception.code, "stranded_quest_screen")
+        self.assertEqual(screen.backs, 1)
+        self.assertEqual(screen.taps, [])

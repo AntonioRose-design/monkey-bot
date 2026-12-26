@@ -312,7 +312,23 @@ def classify_recovery(inspection: dict) -> dict[str, Any]:
         "donate alliance tech", "donate for alliance tech"))
     if quest_tabs and quest_page_evidence:
         return verdict("known_quest_menu", ACTION_BACK,
+                       code="stranded_quest_screen",
                        evidences=["quest_tabs", "quest_page_evidence"])
+    # Stranded Quest screen without readable tabs: Daily Quest copy
+    # plus two independent page-only evidences still proves a known
+    # sub-screen.  One Back recovers to the HUD; if Back makes no
+    # progress the loop parks as stranded_quest_screen (below), so
+    # the next routine is never started on this screen.  A single
+    # "Daily Quest" mention (overlay/drawer copy) never proves it.
+    quest_evidence_count = sum(phrase in text for phrase in (
+        "daily quest pts", "activity points", "reset in",
+        "milestone", "help ally", "get supplies", "harvest peanut",
+        "donate alliance tech", "donate for alliance tech"))
+    if "daily quest" in text and quest_evidence_count >= 2:
+        return verdict("known_quest_menu", ACTION_BACK,
+                       code="stranded_quest_screen",
+                       evidences=["daily_quest_copy",
+                                  f"quest_page_evidence_x{quest_evidence_count}"])
 
     # 8. Proven known destination (alliance hub, mail, bag, ...):
     #    arbiter proof from >=2 evidences, or a known scene backed by
@@ -391,14 +407,15 @@ def recover_to_nest_hud(
         # Cancel/Back cycle, parks instead of looping).
         if len(actions) >= max_actions:
             raise RoutineIsolationError(
-                "routine_isolation_recovery_exhausted", screen,
+                decision.get("code")
+                or "routine_isolation_recovery_exhausted", screen,
                 decision["observed"], actions)
         fingerprint = str(inspection.get("fingerprint") or "") or (
             f"{screen}|{decision['observed']}")
         if fingerprint in acted_fingerprints:
             raise RoutineIsolationError(
-                "routine_isolation_no_progress", screen,
-                decision["observed"], actions)
+                decision.get("code") or "routine_isolation_no_progress",
+                screen, decision["observed"], actions)
         acted_fingerprints.add(fingerprint)
         if should_stop():
             raise RoutineIsolationError(
