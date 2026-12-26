@@ -123,7 +123,7 @@ class HardReloadPageContractTests(unittest.TestCase):
 
     def test_service_worker_bypasses_cache_for_hard_reload(self):
         sw = (STATIC / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("monkeybot-shell-v3", sw)
+        self.assertIn("monkeybot-shell-v4", sw)
         self.assertIn("'/static/hard-reload.js'", sw)
         self.assertIn("url.searchParams.has('_mb_reload')", sw)
         self.assertIn("request.cache === 'reload'", sw)

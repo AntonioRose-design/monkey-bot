@@ -46,7 +46,7 @@ from .rotation_scheduler import rotation_scheduler
 from .self_healing_auto import AutoAdbHealer, auto_heal_enabled, auto_heal_interval
 from .self_healing_repair import read_self_heal_audit, repair_adb_target
 from .beta_auth import is_compromised_beta_access_key, resolve_beta_access_key, router as beta_auth_router, is_authorized_bearer, _is_local_guest_request
-from .character_switcher import CharacterSwitcher, character_key
+from .character_switcher import CharacterSwitcher, character_key, summarize_scan_roster
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
@@ -57,6 +57,7 @@ from .remote_gateway import (
 )
 from .universe_vpn import router as universe_vpn_router, start_vpn_reconnect_monitor, stop_vpn_reconnect_monitor
 from .version import APP_VERSION, VISION_LABEL, VISION_VERSION
+from .build_info import resolve_build_info
 
 # Vision and OCR are optional at API boot. A missing native/image wheel must
 # disable only the affected intelligence routes, never the local login API.
@@ -562,7 +563,7 @@ async def require_api_token(request: Request, call_next):
     public_auth_paths = {
         '/api/auth/options', '/api/auth/beta', '/api/auth/beta-key',
         '/api/auth/guest', '/api/auth/discord/start', '/api/auth/discord/login',
-        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build', '/api/universe/launch-desktop', '/api/remote/session',
+        '/api/auth/discord/callback', '/api/auth/verify', '/api/desktop/build', '/api/build-info', '/api/universe/launch-desktop', '/api/remote/session',
     }
     if request.url.path in public_auth_paths:
         protected = False
@@ -1275,13 +1276,69 @@ def desktop_build():
     update_status = os.getenv('MONKEY_BOT_DESKTOP_UPDATE_STATUS', '').strip()
     if not update_status:
         update_status = 'Local Checkout' if os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1' else 'Build Metadata'
+    info = resolve_build_info(Path(__file__).resolve().parents[1])
     return {
         'app_version': APP_VERSION,
         'vision_version': VISION_VERSION,
         'vision_label': VISION_LABEL,
-        'commit_hash': commit_hash or ('v' + APP_VERSION),
+        'commit_hash': commit_hash or (
+            info['commitShort'] if info['commitShort'] != 'unknown'
+            else 'v' + APP_VERSION),
+        'commit': info['commit'],
+        'build_id': info['buildId'],
+        'platform': info['platform'],
         'update_status': update_status,
     }
+
+
+# Boot commit: the code this process actually loaded. After an auto-pull
+# the checkout moves ahead of it until restart; build-info says so
+# honestly instead of claiming the new build is already running.
+_BOOT_BUILD = resolve_build_info(Path(__file__).resolve().parents[1])
+
+
+@app.get('/api/build-info')
+def build_info():
+    """Shared build identity (all universes/platforms, same schema).
+
+    Public and secret-free so launchers, the PWA watcher and the scan
+    can prove which build a screen is running before sign-in.
+    """
+    checkout = resolve_build_info(Path(__file__).resolve().parents[1])
+    return {
+        **checkout,
+        'runningCommit': _BOOT_BUILD['commit'],
+        'runningBuildId': _BOOT_BUILD['buildId'],
+        'restartPending': (
+            _BOOT_BUILD['commit'] != 'unknown'
+            and checkout['commit'] != 'unknown'
+            and _BOOT_BUILD['commit'] != checkout['commit']
+        ),
+    }
+
+
+@app.post('/api/system/restart-engine')
+def restart_engine(request: Request):
+    """Relaunch this engine process onto the current checkout.
+
+    Authenticated by the normal API-token middleware and loopback-only.
+    Used after an auto-update pull when another shell owns port 8000:
+    exec replaces this process (launcher or uvicorn) with a fresh one
+    running the new code, instead of every window attaching to stale
+    code until someone kills it by hand.
+    """
+    client_host = str(getattr(getattr(request, 'client', None), 'host', '') or '')
+    if client_host not in {'127.0.0.1', '::1', 'localhost'}:
+        raise HTTPException(403, 'Engine restart is loopback-only.')
+    checkout = resolve_build_info(Path(__file__).resolve().parents[1])
+
+    def _relaunch() -> None:
+        time.sleep(0.35)  # let this response flush first
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+
+    threading.Thread(target=_relaunch, name='monkeybot-engine-restart', daemon=True).start()
+    return {'success': True, 'restarting': True,
+            'fromBuildId': _BOOT_BUILD['buildId'], 'toBuildId': checkout['buildId']}
 
 @app.post('/api/system/create-linux-shortcut')
 def create_linux_desktop_shortcut():
@@ -2876,7 +2933,11 @@ def rescan_instance_characters(instance_id: str):
             str(instance["console_path"]), int(instance["emulator_index"]),
             adb_path=adb_path, known_serial=instance["endpoint"], timeout=20,
         )
+        # Scan only logs the roster + active main account; it never
+        # switches characters.  Exactly one active exact identity must
+        # be proven or the previous roster stays untouched.
         discovered = CharacterSwitcher().scan_all(instance_id, adb_path, adb_serial)
+        summary = summarize_scan_roster(discovered)
     except Exception as exc:
         logging.getLogger(__name__).exception("Manage Char. scan failed for %s", instance_id)
         raise HTTPException(409, f"Character discovery stopped safely: {str(exc)[:300]}") from exc
@@ -2914,10 +2975,22 @@ def rescan_instance_characters(instance_id: str):
                    (checked_at, checked_at, instance_id))
         rows = db.execute("""SELECT * FROM instance_characters
             WHERE instance_id=? ORDER BY sort_order,id""", (instance_id,)).fetchall()
+    record_execution_log(
+        instance_id, "Scan Characters", "SUCCESS",
+        "[scan_characters_main_account] Main emulator account is "
+        f"{summary['main_account'][1]} ({summary['main_account'][0]}); "
+        "roster: " + "; ".join(
+            f"{name} ({state})" for state, name in summary["roster"])
+        + ". Scan saved the roster without switching characters or "
+        "closing the emulator.")
     return {
         "instance_id": instance_id,
         "discovered": len(saved_ids),
         "characters": [_character_response(row) for row in rows],
+        "main_account": summary["main_account"],
+        "roster": summary["roster"],
+        "switched": False,
+        "emulator_closed": False,
         "reached_new_character_sentinel": True,
     }
 
@@ -3157,7 +3230,7 @@ def _character_rotation_response(instance_id: str, character_count: int,
             "message": (
                 "This LDPlayer slot is already participating in the ordered "
                 "character rotation." if already else
-                f"Ordered top-to-bottom character rotation started for "
+                f"Character rotation started (main account first; switch only after all selected routines succeed) for "
                 f"{character_count} selected character(s)."),
         }
     code = str(admission.get("failure_code")
@@ -3176,14 +3249,14 @@ def _character_rotation_response(instance_id: str, character_count: int,
         "failure_code": code,
         "bot_enabled": False,
         "message": (
-            f"Ordered character rotation QUEUED for {character_count} "
+            f"Character rotation QUEUED (main account first) for {character_count} "
             f"selected character(s) but NOT running yet. {detail}"),
     }
 
 
 @app.post('/api/instances/{instance_id}/start-bot')
 def start_instance_bot(instance_id: str):
-    """Start ordered character rotation when a saved roster exists; otherwise use the legacy profile."""
+    """Start character rotation (main account first) when a saved roster exists; otherwise use the legacy profile."""
     record_execution_log(instance_id, "Bot Control", "INFO", "Start Bot requested; validating profile, network guard, and due routines.")
     # Launch & Run must use the same ordered character-cycle engine as the
     # explicit rotation queue. Never let a saved roster fall through to the
