@@ -30,6 +30,38 @@ def character_key(instance_id: str, game_state: str, character_name: str) -> str
     return str(uuid5(NAMESPACE_URL, "monkey-bot-character:" + identity))
 
 
+def sequential_character_order(count: int, active_index: int) -> list[int]:
+    """Sequential roster traversal starting at the active character.
+
+    Beard spec (2026-12-25): go from the character it is on all the way
+    down the list (top to bottom), then vice versa back up for any
+    characters above the start; if it starts all the way at the bottom,
+    go all the way up.  Never wrap/jump from the bottom straight to the
+    top and never visit characters out of list order.
+    """
+    if count <= 0 or not 0 <= active_index < count:
+        raise ValueError(
+            f"active_index {active_index} is outside a roster of {count}")
+    if active_index == count - 1 and count > 1:
+        return list(range(count - 1, -1, -1))
+    return (list(range(active_index, count))
+            + list(range(active_index - 1, -1, -1)))
+
+
+def next_sequential_character_index(count: int, active_index: int) -> int | None:
+    """Next single switch target: one step down, or up from the bottom.
+
+    Returns None when there is no different character.  Never wraps
+    from the bottom of the list back to the top.
+    """
+    if count < 2:
+        return None
+    if not 0 <= active_index < count:
+        raise ValueError(
+            f"active_index {active_index} is outside a roster of {count}")
+    return active_index - 1 if active_index == count - 1 else active_index + 1
+
+
 def summarize_scan_roster(discovered: list[dict]) -> dict:
     """Validate a scan result and name the main (active) account.
 

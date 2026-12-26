@@ -103,7 +103,9 @@ ROUTINE_BUILDING_ROUTES = {
 NEST_BUILDING_NAME_COUNT = len(BUILDING_CATALOG)
 
 EXPLORE_TARGETS = HUD_EXPLORATION_TARGETS + BUILDING_EXPLORATION_TARGETS
-DRAWER_OPENERS = ("Build", "Construct", "Build (0/1)", "Building", "Construction", "Queue")
+# Queue / "Build (n/n)" is the building-queue indicator, never a drawer
+# opener: tapping it strands routines in the queue panel (2026-12-25).
+DRAWER_OPENERS = ("Build", "Construct", "Building", "Construction")
 STANDARD_NAVIGATION_LABELS = frozenset({
     "war", "speed", "speed ↑", "resource", "shop", "alliance", "quests", "more",
 })

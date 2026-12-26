@@ -23,7 +23,7 @@ from .network_guard import refresh_direct_pc_states
 from .runtime_worker import enqueue_due_tasks, start_direct_runtime, stop_direct_runtime
 from .automation import safe_execution_rules
 from .watchdog import start_watchdog, stop_watchdog
-from .character_switcher import CharacterSwitcher
+from .character_switcher import CharacterSwitcher, sequential_character_order
 from .resource_capacity import plan_rotation_capacity
 from .queue_health import format_queue_event
 from .protected_slots import (
@@ -58,7 +58,10 @@ def ordered_rotation_characters(characters: list[dict], *,
     """Run order starting at the already-active (main) character.
 
     The main emulator account runs first with no switch; the remaining
-    selected characters follow in roster order, wrapping around.  Fails
+    selected characters follow sequentially: from the active character
+    all the way down the list, then vice versa back up for any above
+    the start (bottom start goes all the way up).  No wrap/jump from
+    bottom to top.  Fails
     closed with a named code when the active identity is unproven or
     ambiguous, so no routine runs on a guessed character.
     """
@@ -92,7 +95,8 @@ def ordered_rotation_characters(characters: list[dict], *,
             "first. No routine ran, no switch was attempted, and the "
             "emulator was not closed.")
     start = active[0]
-    return list(characters[start:]) + list(characters[:start])
+    return [characters[index]
+            for index in sequential_character_order(len(characters), start)]
 
 
 class RotationScheduler:

@@ -116,6 +116,29 @@ class HabitatPanelFlowTests(unittest.TestCase):
         tier, region = DirectADBExecutor(harvester=object())._training_tier_region(self._panel(), "T1")
         self.assertEqual(tier, "T1")
 
+    def test_building_queue_is_never_a_tap_target(self):
+        # Beard 2026-12-25: Train Ants clicked the building queue, then
+        # the application closed. Queue indicators must be refused by the
+        # central tap filter; exact green "Train" and drawer "Build" pass.
+        from app.destination_proof import filter_tap_targets
+        cands = [{"label": label} for label in (
+            "Queue", "Building Queue", "Construction Queue",
+            "Train Now", "Train", "Build")]
+        kept = [c["label"] for c in filter_tap_targets(cands)]
+        self.assertEqual(kept, ["Train", "Build"])
+
+    def test_drawer_openers_exclude_queue_labels(self):
+        import app.auto_explorer as explorer
+        import app.gameplay_suite as suite
+        self.assertNotIn("Queue", explorer.DRAWER_OPENERS)
+        self.assertFalse(any("queue" in label.casefold()
+                             for label in explorer.DRAWER_OPENERS))
+        src = inspect.getsource(DirectADBExecutor._open_building_drawer)
+        self.assertNotIn('"Building Queue"', src)
+        self.assertNotIn('"Construction Queue"', src)
+        self.assertNotIn('"Queue"', src)
+        self.assertNotIn('"Queue"', inspect.getsource(suite._open_colony_drawer))
+
     def test_train_now_is_monetization_blocked(self):
         from app.auto_explorer import is_monetization_blocked
         self.assertTrue(is_monetization_blocked("Train Now"))
