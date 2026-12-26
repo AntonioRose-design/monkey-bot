@@ -86,7 +86,7 @@ ROUTINE_DEADLINE_OVERRIDES: dict[str, float] = {
     "daily_login_rewards": 300.0,
     "shield": 300.0,
     # Roster / ledger scans.
-    "scan_characters": 1200.0,
+    "scan_characters": 300.0,
     # Roster scan + switch + active-check re-verification walks the
     # Manage Char. list up to three times on large rosters.
     "switch_characters": 1800.0,

@@ -906,7 +906,7 @@ html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{di
 
   <section class="column right">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay · Vision Intelligence 7.0</span><h2>Live Vision X-Ray · ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost" aria-pressed="false">VISION X-RAY: OFF</button><a class="ghost" id="failureLabelingLink" href="/static/failure-labeling.html" target="_blank" rel="noopener" title="Every routine failure is auto-labeled with scene, expected vs observed, failure code and OCR evidence — no manual step. View the dataset.">AUTO-LABELED FAILURES</a><span class="tag goldtag" id="visionXrayInterval">1.5 SEC</span></div></div>
+    <div class="panel-head"><div><span class="upper">03 • Jungle Vision Relay · Vision Intelligence 7.0</span><h2>Live Vision X-Ray · ADB Screen Mirror</h2><p>Automatic refresh from a selected running LDPlayer slot.</p></div><div class="panel-tools"><button type="button" id="teachModeToggle" class="ghost" aria-pressed="false">TEACH MODE: OFF</button><button type="button" id="visionXrayToggle" class="ghost goldtag" aria-pressed="true">VISION X-RAY: ON</button><a class="ghost" id="failureLabelingLink" href="/static/failure-labeling.html" target="_blank" rel="noopener" title="Every routine failure is auto-labeled with scene, expected vs observed, failure code and OCR evidence — no manual step. View the dataset.">AUTO-LABELED FAILURES</a><span class="tag goldtag" id="visionXrayInterval">1.5 SEC</span></div></div>
     <div class="panel-body screen-panel">
      <select id="screenInstance" class="screen-select"><option value="">Select running instance</option></select>
      <div class="screen-frame" id="screenFrame"><div class="screen-placeholder">Launch a named emulator to stream its live ADB screen here.</div></div>
@@ -2872,7 +2872,7 @@ let lastVisionXrayPollAt=0;
 let visionXrayPolicyCache=null;
 let visionXrayPolicyAt=0;
 let teachPoint=null;
-let visionXrayEnabled=false;
+let visionXrayEnabled=true; // Vision defaults ON for every connected nest; never blind.
 let visionXrayBusy=false;
 let visionXrayTimer=null;
 let lastVisionXraySignature='';
@@ -3692,7 +3692,7 @@ byId('pauseRotation').addEventListener('click',toggleRotationPause);
 byId('stopRotation').addEventListener('click',stopRotation);
 byId('screenInstance').addEventListener('change',function(event){refreshVisionV3Hud();if(event.target.value){closeTeachPrompt();selectInstance(event.target.value).catch(function(error){toast(error.message)})}});
 byId('teachModeToggle').addEventListener('click',function(){setTeachMode(!teachModeEnabled)});
-byId('visionXrayToggle').addEventListener('click',function(){setVisionXray(!visionXrayEnabled)});
+byId('visionXrayToggle').addEventListener('click',function(){setVisionXray(!visionXrayEnabled)});setVisionXray(true);
 byId('screenFrame').addEventListener('click',function(event){
  if(event.target.closest('.teach-prompt')){
   const pick=event.target.closest('[data-teach-pick]');
