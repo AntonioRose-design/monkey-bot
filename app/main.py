@@ -50,7 +50,10 @@ from .character_switcher import CharacterSwitcher, character_key, summarize_scan
 from .commander_intent import router as commander_intent_router
 from .event_intelligence import router as event_intelligence_router
 from .fleet_command import router as fleet_command_router
-from .fleet_canonical import canonical_fleet
+from .fleet_canonical import (
+    canonical_fleet, is_canonical, is_disk_backed, is_named_ldplayer9,
+    ldplayer_slot,
+)
 from .scan_delivery import router as scan_delivery_router
 from .remote_gateway import (
     router as remote_gateway_router, configured_remote_agent, set_active_remote_agent, stop_configured_agent,
@@ -1453,6 +1456,9 @@ def _instance_response(row):
         'ADB' if engine == 'ADB' else
         'LD' if engine == 'LDPlayer' else provider
     )
+    # Named slots truth, server-side: named LDPlayer9 nests only.
+    item['named_ldplayer9'] = is_named_ldplayer9(
+        {**item, 'console_path': console_path})
     # Launch contract for the UI: can_launch says whether a Launch/Open
     # action exists at all, launch_reason always explains it in plain
     # language, and launch_via says which route the button must call.
@@ -1537,26 +1543,6 @@ def _instance_response(row):
     return item
 
 
-def _disk_backed_rows(rows) -> list:
-    """Count truth is disk-derived: an LDPlayer row whose vms/leidian<N>
-    folder is gone (deleted in LDPlayer) is stale DB history, not a nest.
-    Filtering at read time fixes the total without waiting for a rescan."""
-    kept = []
-    for row in rows:
-        item = dict(row)
-        if (item.get('emulator_engine') == 'LDPlayer'
-                and item.get('console_path')
-                and item.get('emulator_index') is not None):
-            vms_root = Path(item['console_path']).parent / 'vms'
-            vm_dir = vms_root / f"leidian{int(item['emulator_index'])}"
-            # Only a proven deletion filters: the install's vms store
-            # exists but this nest's folder is gone from it.
-            if vms_root.is_dir() and not vm_dir.is_dir():
-                continue
-        kept.append(row)
-    return kept
-
-
 def _linked_instance_ids(db) -> set[str]:
     """Instances explicitly linked via an active account assignment."""
     try:
@@ -1569,20 +1555,24 @@ def _linked_instance_ids(db) -> set[str]:
 def _canonical_responses(rows, linked_ids, include_external=False):
     """Default counts/cards: disk-backed canonical fleet only.
 
-    Both truths apply: stale LDPlayer rows whose nest folder is gone are
-    dropped first (_disk_backed_rows), then the canonical fleet collapses
-    phantoms/duplicates. Neither filter replaces the other.
+    One truth, in fleet_canonical: discovered LDPlayer rows whose
+    leidian<N> folder is gone from this PC are stale (deleted slots and
+    deleted installs alike), phantoms are excluded, and duplicates of one
+    slot collapse to one card.  /api/instances and /api/state both serve
+    exactly this list, so Named slots can never drift from the cards.
     """
     return [_instance_response(row) for row in canonical_fleet(
-        [dict(row) for row in _disk_backed_rows(rows)],
+        [dict(row) for row in rows],
         include_external=include_external,
-        linked_ids=linked_ids)]
+        linked_ids=linked_ids, disk_truth=True)]
 
 
 def _fleet_counts(instances: list[dict]) -> dict[str, int]:
     """Honest KPI counts computed from the exact rows being returned."""
     return {
         'total': len(instances),
+        'named_ldplayer9': sum(1 for row in instances
+                               if row.get('named_ldplayer9')),
         'running': sum(1 for row in instances
                        if str(row.get('emulator_state') or '').lower() == 'running'
                        or row.get('running')),
@@ -1798,13 +1788,16 @@ def discover_and_register_instances(include_external=False,
                     f"leidian{int(saved['emulator_index'])}"
                 ).is_dir()
             )
+            saved_slot = ldplayer_slot(dict(saved))
             duplicate_of_discovered = any(
                 record.get('provider') == saved['provider']
                 and record.get('emulator_index') is not None
                 and saved['emulator_index'] is not None
                 and int(record['emulator_index']) == int(saved['emulator_index'])
-                and str(record.get('console_path') or '').casefold()
-                    == console_path.casefold()
+                and (str(record.get('console_path') or '').casefold()
+                     == console_path.casefold()
+                     or (saved_slot is not None
+                         and ldplayer_slot(record) == saved_slot))
                 for record in discovered)
             if not (successful_scan_missed_row or missing_launcher
                     or missing_ld_vm or duplicate_of_discovered):
@@ -1830,6 +1823,46 @@ def discover_and_register_instances(include_external=False,
                 )
             else:
                 db.execute('DELETE FROM android_instances WHERE id=?', (saved['id'],))
+
+        # Delete duplicates, clean: a canonical, disk-backed row the
+        # canonical fleet dropped can only be a duplicate twin of a kept
+        # slot (renamed / moved-console / legacy-key copy).  Remove it from
+        # the DB so no other surface can resurrect it; retire instead of
+        # delete when account assignments reference it.
+        all_rows = [dict(row) for row in db.execute(
+            """SELECT id,name,provider,discovery_key,emulator_engine,
+                      emulator_index,adb_port,endpoint,status,emulator_state,
+                      console_path,bot_enabled,explicitly_linked,updated_at
+               FROM android_instances WHERE discovery_key IS NOT NULL""")]
+        kept_ids = {str(row.get('id')) for row in canonical_fleet(
+            all_rows, include_external=include_external,
+            linked_ids=linked_ids, linked_keys=linked_keys, disk_truth=True)}
+        for dup in all_rows:
+            if str(dup.get('id')) in kept_ids:
+                continue
+            if not (is_disk_backed(dup) and is_canonical(
+                    dup, include_external=include_external,
+                    linked_ids=linked_ids, linked_keys=linked_keys)):
+                continue
+            references = db.execute(
+                'SELECT COUNT(*) AS total FROM assignments WHERE instance_id=?',
+                (dup['id'],)).fetchone()['total']
+            if references:
+                db.execute(
+                    """UPDATE assignments SET released_at=COALESCE(released_at,?)
+                       WHERE instance_id=? AND released_at IS NULL""",
+                    (checked_at, dup['id']))
+                db.execute(
+                    """UPDATE android_instances SET name=?,provider=?,
+                       status='offline',emulator_state='stopped',
+                       discovery_key=NULL,bot_enabled=0,adb_status='unknown',
+                       adb_message='Duplicate of a canonical fleet slot; removed so the slot counts once.',
+                       updated_at=? WHERE id=?""",
+                    (f"[Retired] {dup['name']}",
+                     f"{dup['provider']} (retired)", checked_at, dup['id']))
+            else:
+                db.execute('DELETE FROM android_instances WHERE id=?',
+                           (dup['id'],))
 
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,discovery_key,emulator_engine,emulator_index,adb_port,
@@ -2857,7 +2890,7 @@ def list_instances(include_external: bool = False):
             emulator_state,console_path,bot_enabled,adb_status,adb_message,explicitly_linked
             FROM android_instances
             WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
-            ORDER BY provider,name,created_at''').fetchall()
+            ORDER BY provider,emulator_index IS NULL,emulator_index,name,created_at''').fetchall()
         linked_ids = _linked_instance_ids(db)
     return _canonical_responses(rows, linked_ids, include_external)
 
@@ -2885,7 +2918,7 @@ def get_api_state(include_external: bool = False):
     with connect() as db:
         instance_rows = db.execute("""SELECT * FROM android_instances
             WHERE provider IS NULL OR provider NOT LIKE '%(retired)'
-            ORDER BY provider,name,created_at""").fetchall()
+            ORDER BY provider,emulator_index IS NULL,emulator_index,name,created_at""").fetchall()
         character_rows = db.execute("""SELECT * FROM instance_characters
             ORDER BY instance_id,sort_order,id""").fetchall()
         linked_ids = _linked_instance_ids(db)
@@ -4032,8 +4065,8 @@ def instance_health(stale_after_seconds: int = 300):
             ORDER BY created_at,name''').fetchall()
         # Canonical fleet total, same as counts/cards everywhere else.
         rows = canonical_fleet(
-            [dict(row) for row in _disk_backed_rows(rows)],
-            linked_ids=_linked_instance_ids(db))
+            [dict(row) for row in rows],
+            linked_ids=_linked_instance_ids(db), disk_truth=True)
     instances = []
     for row in rows:
         item = dict(row)

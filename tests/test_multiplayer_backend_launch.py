@@ -99,6 +99,7 @@ class MultiPlayerBackendApiTests(unittest.TestCase):
     def test_can_launch_and_launch_reason_for_external_adb_and_managed(self):
         console = self.root / "ldconsole.exe"
         console.write_bytes(b"fake")
+        (self.root / "vms" / "leidian3").mkdir(parents=True)
         self.seed("ld-1", console_path=str(console))
         self.seed("adb-1", provider="ADB", emulator_engine="ADB", emulator_index=None,
                   discovery_key="adb:127.0.0.1:5599", adb_port=5599)
