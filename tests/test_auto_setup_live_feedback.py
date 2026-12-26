@@ -59,3 +59,15 @@ def test_backend_terminal_stages_carry_message_and_next_step():
 def test_finalize_state_survives_a_refresh():
     assert "monkeyAutoSetupFinalize" in HTML
     assert "Complete Auto-Setup after Android Install" in HTML
+
+
+def test_no_extract_local_ui_official_store_only():
+    assert "Extract Local" not in HTML
+    assert "extract-local-apk" not in HTML
+    assert "official Google Play Store" in HTML
+
+
+def test_failure_never_shows_100_percent():
+    assert "state:'failed',stage:'error',progress:100" not in HTML
+    assert "lastSetupProgress" in HTML
+    assert 'state="failed", stage="error", progress=100' not in MAIN

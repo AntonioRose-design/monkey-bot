@@ -73,6 +73,11 @@ class LeanProfileTests(unittest.TestCase):
             self.assertEqual(args[args.index("-accel") + 1], "whpx")
             self.assertEqual(args[args.index("-m") + 1], "1536")
             self.assertEqual(args[args.index("-smp") + 1], "2")
+            drive = next(a for a in args if "managed_disk" in a)
+            # cache=none = Windows FILE_FLAG_NO_BUFFERING: QEMU misreads a
+            # fresh ~197120-byte QCOW2 header ("not in qcow2 format").
+            self.assertIn("cache=writeback", drive)
+            self.assertNotIn("cache=none", drive)
 
     def test_marker_new_8gib_and_legacy_16gib_both_valid(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -256,6 +261,39 @@ class InstallerBlockerTests(unittest.TestCase):
                 qemu="qemu", qemu_img="qemu-img", base_dir="/tmp/x", iso="/tmp/x.iso")
         self.assertEqual(calls, [None, "tcg"])
         self.assertTrue(result["accelerator_fallback"])
+
+    def test_tcg_qcow2_format_death_quarantines_and_retries_once(self):
+        calls = []
+        def fake_once(**kwargs):
+            calls.append(kwargs.get("accelerator_override"))
+            if len(calls) == 1:
+                raise unattended_install.InstallerEarlyExit(
+                    "died", accelerator="tcg",
+                    stderr_tail="qemu: Image is not in qcow2 format")
+            return {"installed": True, "accelerator": "tcg"}
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            disk = base / unattended_install.DISK_NAME
+            disk.write_bytes(b"QFI\xfb" + b"\0" * 100)
+            Path(str(disk) + unattended_install.PENDING).write_text(json.dumps({
+                "schema": 1, "disk": unattended_install.DISK_NAME,
+                "iso_sha256": "a" * 64}), encoding="utf-8")
+            with patch.object(unattended_install, "_install_android_x86_once",
+                              side_effect=fake_once):
+                result = unattended_install.install_android_x86(
+                    qemu="qemu", qemu_img="qemu-img", base_dir=base, iso="x.iso")
+            self.assertTrue(result["installed"])
+            self.assertEqual(calls, [None, None])  # already TCG: fresh disk only
+            self.assertFalse(disk.exists())  # quarantined aside, not deleted
+            self.assertTrue(list(base.glob("*.incomplete-*")))
+
+    def test_verify_fresh_disk_rejects_bad_header(self):
+        with tempfile.TemporaryDirectory() as folder:
+            disk = Path(folder) / unattended_install.DISK_NAME
+            disk.write_bytes(b"not-qcow2")
+            ok, detail = unattended_install.verify_fresh_disk("qemu-img", disk)
+            self.assertFalse(ok)
+            self.assertIn("header", detail)
 
     def test_official_store_status_honest_manual_sign_in(self):
         play = type("R", (), {"returncode": 0,
