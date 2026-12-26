@@ -6571,7 +6571,10 @@ class DirectADBExecutor:
             instance_id, routine, adb_path, adb_serial,
             inspection, gift_region, taps, stop_event,
             require_transition=False)
-        claim = self._best_region(inspection, ("Claim All", "Claim"))
+        # Exact "Claim All" only: adding "Claim" would arm
+        # _best_region's universal gold-button fallback, which could
+        # land on Delete All beside it. No OCR Claim All = no tap.
+        claim = self._best_region(inspection, ("Claim All",))
         claims = 0
         if claim is not None and str(
                 claim.get("label") or "").casefold() != "delete all":

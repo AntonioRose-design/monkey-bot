@@ -251,6 +251,16 @@ class ExecutorPathTests(unittest.TestCase):
         self.assertTrue(result["verified"])
         self.assertEqual(result["tech_donations"], 1)
 
+    def test_gift_claim_is_exact_claim_all_no_universal_fallback(self):
+        # "Claim" in the label tuple arms _best_region's universal
+        # gold-button fallback, which could tap Delete All. The gift
+        # claim must ask for exact "Claim All" and nothing else.
+        from app.runtime_worker import DirectADBExecutor
+        source = inspect.getsource(
+            DirectADBExecutor._alliance_gift_claim)
+        self.assertIn('_best_region(inspection, ("Claim All",))', source)
+        self.assertNotIn('"Claim All", "Claim"', source)
+
     def test_tasks_dispatch_is_dedicated_not_ooda(self):
         from app.runtime_worker import DirectADBExecutor
         source = inspect.getsource(DirectADBExecutor._execute_unwrapped)
