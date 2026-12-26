@@ -50,6 +50,10 @@ def pan_world_map(
     start_y = max(24, min(height - 24, start_y))
     end_x = max(24, min(width - 24, end_x))
     end_y = max(24, min(height - 24, end_y))
+    # Identity before input: canonical serial only, wrong/unproven
+    # emulator refused with a named code and zero swipes sent.
+    from .adb_stability import verify_input_identity
+    serial = verify_input_identity(adb_path, serial)
     command = [
         adb_path, "-s", serial, "shell", "input", "swipe",
         str(start_x), str(start_y), str(end_x), str(end_y), str(duration),
@@ -140,6 +144,8 @@ def scroll_menu_until_target(
         start_y, end_y = int(height * 0.72), int(height * 0.48)
     else:
         start_y, end_y = int(height * 0.48), int(height * 0.72)
+    from .adb_stability import verify_input_identity
+    serial = verify_input_identity(adb_path, serial)
     swipes = 0
     for _ in range(max_swipes + 1):
         labels = [str(item).strip().casefold() for item in read_labels(capture())]
