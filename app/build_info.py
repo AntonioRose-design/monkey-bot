@@ -116,7 +116,7 @@ def builds_match(running: dict | None, expected_commit: str | None) -> bool | No
     """
     if not running or not expected_commit:
         return None
-    commit = str(running.get("commit") or "").strip().lower()
+    commit = str(running.get("runningCommit") or running.get("commit") or "").strip().lower()
     expected = str(expected_commit).strip().lower()
     if commit in ("", UNKNOWN) or expected in ("", UNKNOWN):
         return None
