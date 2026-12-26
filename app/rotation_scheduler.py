@@ -247,11 +247,18 @@ class RotationScheduler:
                 and str(instance_id) in self._slots
             )
 
-    def pause_instance(self, instance_id: str) -> dict:
+    def slot_paused(self, instance_id: str) -> bool:
+        with self._lock:
+            return str(instance_id) in self._paused_slots
+
+    def pause_instance(self, instance_id: str, log_event: bool = True) -> dict:
         key = str(instance_id)
         with self._lock:
             if not self._thread or not self._thread.is_alive() or key not in self._slots:
                 raise RuntimeError("This nest is not part of an active rotation queue.")
+            if key in self._paused_slots:
+                # Idempotent: already paused, no duplicate log event.
+                return self.status()
             self._paused_slots.add(key)
             slot = self._slots[key]
             slot["state"] = "paused"
@@ -263,8 +270,9 @@ class RotationScheduler:
                 "UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
                 (datetime.now(timezone.utc).isoformat(), key),
             )
-        record_execution_log(key, "Nest Fleet Command", "WARN",
-                             "Individual Pause requested for this rotation slot; other nests remain active.")
+        if log_event:
+            record_execution_log(key, "Nest Fleet Command", "WARN",
+                                 "Individual Pause requested for this rotation slot; other nests remain active.")
         return self.status()
 
     def resume_instance(self, instance_id: str) -> dict:
@@ -296,8 +304,14 @@ class RotationScheduler:
             return str(instance_id) in self._paused_slots
 
     def stop(self) -> dict:
+        # Idempotent: only the first stop request logs. Repeats while the
+        # queue is stopping (or after it exited) are a silent no-op, so
+        # duplicate Stop presses cannot stack duplicate events or reboot
+        # a slot the operator already stopped.
         with self._lock:
-            if self._thread and self._thread.is_alive():
+            alive = bool(self._thread and self._thread.is_alive())
+            transition = alive and not self._stop_event.is_set()
+            if alive:
                 self._stop_event.set()
                 self._pause_event.clear()
                 thread = self._thread
@@ -306,8 +320,13 @@ class RotationScheduler:
             self._slot_wakeup.set()
         if thread and thread is not threading.current_thread():
             thread.join(timeout=35.0)
-        record_execution_log(None, "Rotation Scheduler", "WARN", "Rotation queue stop requested.")
-        return self.status()
+        if transition:
+            record_execution_log(None, "Rotation Scheduler", "WARN",
+                                 "Rotation queue stop requested; routines stop and character-slot emulators are left running.")
+        result = self.status()
+        result["already_stopped"] = not transition
+        result["emulator_closed"] = False
+        return result
 
     def status(self) -> dict:
         with self._lock:
@@ -565,7 +584,18 @@ class RotationScheduler:
                 due.append(max(0.0, (next_run-now).total_seconds()))
         return int(min(due)) if due else None
 
-    def _close_ldplayer(self, instance_id: str, console_path: str, index: int) -> None:
+    def _close_ldplayer(self, instance_id: str, console_path: str, index: int) -> bool:
+        # Hard rule: a character-rotation slot's emulator is never closed
+        # by rotation -- not on stop, pause, cooldown, failure, or success.
+        with connect() as db:
+            roster = db.execute(
+                "SELECT 1 FROM instance_characters WHERE instance_id=? LIMIT 1",
+                (instance_id,)).fetchone()
+        if roster:
+            with connect() as db:
+                db.execute("UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                           (datetime.now(timezone.utc).isoformat(), instance_id))
+            return False
         try:
             from .main import harvester
             harvester.stop(instance_id)
@@ -595,6 +625,7 @@ class RotationScheduler:
             db.execute("""UPDATE android_instances SET status='offline',emulator_state='stopped',
                 bot_enabled=0,updated_at=? WHERE id=?""",
                 (datetime.now(timezone.utc).isoformat(), instance_id))
+        return True
 
     def _run_character_roster(
         self, instance_id: str, row, characters: list[dict], adb_path: str,
@@ -948,6 +979,10 @@ class RotationScheduler:
             raise RuntimeError("Selected emulator disappeared from the local registry.")
         if row["emulator_engine"] != "LDPlayer" or row["emulator_index"] is None or not row["console_path"]:
             raise RuntimeError("Rotation supports discovered LDPlayer slots only.")
+        if stop_event.is_set():
+            return {"state": "completed",
+                    "message": "Rotation stopped before this slot launched; emulator was not booted or closed.",
+                    "emulator_closed": False}
         if self._slot_paused(instance_id):
             return {"state": "paused", "message": "Individually paused before launch."}
         multi_character = roster_exists
@@ -1023,6 +1058,12 @@ class RotationScheduler:
         watchdog_started=False
         try:
             if str(row["emulator_state"] or "").lower() != "running":
+                if stop_event.is_set() or pause_event.is_set() or self._slot_paused(instance_id):
+                    # Stop/pause landed while this slot was queued: never
+                    # reboot an emulator the operator just stopped.
+                    return {"state": "paused" if (pause_event.is_set() or self._slot_paused(instance_id)) else "completed",
+                            "message": "Stop/pause requested before launch; emulator was not booted.",
+                            "emulator_closed": False}
                 record_execution_log(instance_id, "Rotation Scheduler", "INFO",
                                      f"Booting LDPlayer index {index} for rotation slot {running_slot}.")
                 launch_ldplayer_instance(console_path, index)
