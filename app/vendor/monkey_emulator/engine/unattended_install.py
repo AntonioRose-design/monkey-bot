@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib, json, os, platform, re, shutil, socket, struct, subprocess, sys, time
 from pathlib import Path
 from engine.iso_candidate import verify_iso
+from engine.qemu_launch import CPU_MODEL, cpu_args
 
 DISK_NAME = "base-android-antlegion.qcow2"
 # Lean base disk: 8 GiB sparse QCOW2 (keep in sync with LEAN_PROFILE).
@@ -269,7 +270,8 @@ def probe_accelerator(qemu, accelerator, timeout=4):
     try:
         proc = popen_hidden(
             [qemu, "-nodefaults", "-no-user-config", "-machine", "q35",
-             "-accel", accelerator, "-m", "64", "-S", "-display", "none",
+             "-accel", accelerator, *cpu_args(),
+             "-m", "64", "-S", "-display", "none",
              "-monitor", "none", "-serial", "none"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
@@ -317,8 +319,15 @@ def build_installer_command(qemu, iso, disk, kernel, initrd, serial_log, qmp_por
         raise ValueError("Invalid QEMU accelerator or QMP port.")
     return [
         qemu, "-nodefaults", "-no-user-config", "-no-reboot", "-machine", "q35", "-accel", accelerator,
+        # qemu64,pmu=off on every accelerator (see qemu_launch.CPU_MODEL):
+        # no -cpu let WHPX expose host PMU counters and the 4.19 guest
+        # kernel panicked in intel_pmu_init (live 2026-12-26); host/max
+        # would break WHPX/TCG. clearcpuid=107 (ARCH_PERFMON, 3*32+11)
+        # is the second belt if a WHPX build still exposes CPUID 0xA:
+        # the installer kernel then never initialises intel PMU at all.
+        *cpu_args(),
         "-m", "1536", "-smp", "2", "-kernel", str(kernel), "-initrd", str(initrd),
-        "-append", "root=/dev/ram0 androidboot.selinux=permissive quiet INSTALL=1 AUTO_INSTALL=0 DEBUG= console=ttyS0,115200n8",
+        "-append", "root=/dev/ram0 androidboot.selinux=permissive quiet INSTALL=1 AUTO_INSTALL=0 DEBUG= console=ttyS0,115200n8 clearcpuid=107",
         "-device", "ich9-ahci,id=installer_ahci",
         # cache=writeback, never cache=none: on Windows cache=none maps to
         # FILE_FLAG_NO_BUFFERING, whose alignment rules make QEMU misread a
@@ -398,21 +407,195 @@ def _qmp_connect(port, process, timeout=60):
     raise RuntimeError("QEMU QMP was not ready: " + str(last))
 
 
-def _confirm_yes_in_installer_dialog(serial_stdin):
-    """Select Yes in Android-x86's final ncurses dialog through ttyS0.
+# --- Installer confirmation (confirm_install) ---------------------------
+# Live 2026-12-26 (TCG): one blind ESC[D+CR never confirmed the dialog and
+# setup hung at 55% until the 1800s timeout. Confirmation is therefore a
+# bounded, verified state machine, never a single blind send:
+#   prompt seen -> settle (dialog finishes drawing) -> send attempt ->
+#   verify serial/disk progress -> only then confirmed. No progress
+#   inside the verify window resends the next alternate sequence, capped;
+#   exhausting the cap is the named [confirm_install_unverified] failure,
+#   not a hang. Resends only happen while the dialog is still the latest
+#   serial content, so a keystroke is never fired into a later screen.
+CONFIRM_PROMPT_RE = re.compile(
+    r"(are you sure|confirm.{0,80}install|erase.{0,80}(disk|hard)|"
+    r"all data.{0,80}(erase|lost)|yes\s*/\s*no|\[y/n\])")
+# Every retry is a Left+Enter variant only. Tab cycles focus and plain
+# Enter activates whatever is focused, so either can select < No > if a
+# first Left already landed; Left is idempotent (focus clamps on the
+# leftmost < Yes >), so re-sending it can never move selection to No.
+CONFIRM_SEQUENCES = (
+    (b"\x1b[D", b"\r"),              # Left to < Yes >, Enter (primary)
+    (b"\x1b[D", b"\x1b[D", b"\r"),   # double Left (clamped), Enter
+    (b"\x1bOD", b"\r"),              # application-cursor Left, Enter
+    (b"\x1b[D", b"\n"),              # Left, LF instead of CR
+)
+CONFIRM_SETTLE_SECONDS = 2.0
+CONFIRM_VERIFY_SECONDS = 30.0
+CONFIRM_DISK_GROWTH_BYTES = 1024 * 1024
+# Progress evidence must be work that only starts after Yes. Bare words
+# like install/creating/complete also appear in the dialog itself and in
+# late/full repaints of it, so they false-verified a still-open dialog;
+# only specific post-confirmation work tokens count.
+_CONFIRM_PROGRESS_RE = re.compile(
+    r"(formatting|mkfs|copying|extracting|partitioning|unpacking|"
+    r"decompressing|installing grub|\d+(?:\.\d+)?\s*%)")
+# Lines that are part of the confirmation dialog (or its repaint) are
+# stripped before the progress check, so a repaint can never verify.
+_CONFIRM_DIALOG_LINE_RE = re.compile(
+    r"(are you sure|installer will erase|erase the whole|"
+    r"confirm.{0,80}install|all data.{0,80}(erase|lost)|"
+    r"<\s*(yes|no)\s*>|yes\s*/\s*no|\[y/n\])")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1bO[A-Za-z]")
 
-    QMP send-key feeds QEMU's graphical keyboard path. The Android-x86
-    installer prompt is rendered on ttyS0, so key events must be written to
-    the same duplex serial console the guest is using. The arrow sequence is
-    the standard terminal Left key; Enter activates the selected Yes button.
-    """
+
+def _send_confirm_sequence(serial_stdin, attempt, *, sleep=time.sleep):
+    """Send one confirmation sequence as separate flushed writes.
+
+    QMP send-key feeds QEMU's graphical keyboard path; the Android-x86
+    installer prompt is on ttyS0, so keys go to the duplex serial console.
+    Each key is its own write+flush with a pause between, so the ncurses
+    dialog parses Left and Enter as distinct keystrokes instead of
+    one coalesced byte stream it may drop."""
     if serial_stdin is None or getattr(serial_stdin, "closed", False):
         raise RuntimeError("The Android-x86 serial console is not writable; refusing to confirm installation.")
-    serial_stdin.write(b"\x1b[D")
-    serial_stdin.flush()
-    time.sleep(0.2)
-    serial_stdin.write(b"\r")
-    serial_stdin.flush()
+    sequence = CONFIRM_SEQUENCES[min(attempt, len(CONFIRM_SEQUENCES) - 1)]
+    for index, key in enumerate(sequence):
+        if index:
+            sleep(0.35)
+        serial_stdin.write(key)
+        serial_stdin.flush()
+    return sequence
+
+
+def _confirm_yes_in_installer_dialog(serial_stdin):
+    """Primary confirmation sequence (kept for existing callers/tests)."""
+    return _send_confirm_sequence(serial_stdin, 0)
+
+
+def _installer_dialog_progressed(baseline_text, current_text,
+                                 baseline_disk_bytes, current_disk_bytes):
+    """True only on evidence the dialog was accepted and work started.
+
+    A dialog redraw/repaint (< Yes > < No >, installer/erase wording)
+    after an arrow key is not progress; specific post-confirmation work
+    tokens (formatting/mkfs/copying/extracting/partitioning/%) in NEW
+    serial output, or real disk growth, is. A non-prefix current log
+    (truncated/rotated) proves nothing from text -- the old whole-log
+    fallback matched words written before the dialog. Disk growth only
+    counts from a real baseline: 0 means the stat failed, and
+    current - 0 would false-verify any existing disk."""
+    if (baseline_disk_bytes > 0
+            and current_disk_bytes - baseline_disk_bytes
+            >= CONFIRM_DISK_GROWTH_BYTES):
+        return True
+    if not current_text.startswith(baseline_text):
+        return False
+    new = _ANSI_RE.sub(" ", current_text[len(baseline_text):].lower())
+    kept = [line for line in new.splitlines()
+            if not _CONFIRM_DIALOG_LINE_RE.search(line)]
+    return bool(_CONFIRM_PROGRESS_RE.search("\n".join(kept)))
+
+
+def _installer_dialog_is_latest(output):
+    """True while the confirmation dialog is still the latest content.
+
+    Resend gate: keystrokes are only (re)sent while nothing substantive
+    has been written after the dialog. If the installer already moved
+    to a later screen, a Left+Enter fired into it could answer some
+    other prompt; instead the state machine waits for progress/disk
+    evidence and then fails named, never blind."""
+    text = _ANSI_RE.sub(" ", output.lower())
+    matches = list(CONFIRM_PROMPT_RE.finditer(text))
+    if not matches:
+        return False
+    tail = text[matches[-1].end():]
+    # Remainder of the prompt sentence itself ("...to do so?").
+    tail = re.sub(r"to do so\??|do you want to (continue|proceed)\??",
+                  " ", tail)
+    kept = [line for line in tail.splitlines()
+            if not _CONFIRM_DIALOG_LINE_RE.search(line)]
+    # Buttons/box-drawing/whitespace after the prompt are the dialog
+    # itself; any real words or progress tokens mean it moved on.
+    residue = re.sub(r"[^a-z0-9%]+", " ", "\n".join(kept)).strip()
+    return not residue
+
+
+class _InstallerConfirmState:
+    """Bounded confirm_install state machine (see block comment above)."""
+
+    def __init__(self, *, settle_seconds=CONFIRM_SETTLE_SECONDS,
+                 verify_seconds=CONFIRM_VERIFY_SECONDS,
+                 sequences=CONFIRM_SEQUENCES):
+        self.settle_seconds = settle_seconds
+        self.verify_seconds = verify_seconds
+        self.sequences = sequences
+        self.prompt_seen_at = None
+        self.attempts = 0
+        self.last_sent_at = None
+        self.verified = False
+        self._baseline_text = ""
+        self._baseline_disk = 0
+
+    def observe(self, now, output, disk_bytes, send):
+        """Advance one poll. ``send(attempt)`` performs the keystrokes.
+
+        Returns waiting_prompt / settling / sent / verifying / verified /
+        blocked_not_latest / failed. Never sends before the prompt,
+        never marks verified without serial/disk progress, never
+        exceeds the sequence cap, and never (re)sends unless the dialog
+        is still the latest serial content."""
+        if self.verified:
+            return "verified"
+        if self.prompt_seen_at is None:
+            if not CONFIRM_PROMPT_RE.search(output.lower()):
+                return "waiting_prompt"
+            self.prompt_seen_at = now
+            self._baseline_text, self._baseline_disk = output, disk_bytes
+            return "settling"
+        if self.attempts == 0 and now - self.prompt_seen_at < self.settle_seconds:
+            # Track the baseline while the dialog finishes drawing.
+            self._baseline_text, self._baseline_disk = output, disk_bytes
+            return "settling"
+        if self._baseline_disk == 0 and disk_bytes > 0:
+            # 0 meant stat failed; establish a real baseline instead of
+            # letting current - 0 count as growth.
+            self._baseline_disk = disk_bytes
+        if _installer_dialog_progressed(
+                self._baseline_text, output,
+                self._baseline_disk, disk_bytes):
+            self.verified = True
+            return "verified"
+        if self.attempts > 0 and now - self.last_sent_at < self.verify_seconds:
+            return "verifying"
+        if self.attempts >= len(self.sequences):
+            return "failed"
+        if not _installer_dialog_is_latest(output):
+            # Installer moved past the dialog (or a later screen painted)
+            # without progress evidence: firing Left+Enter into that
+            # screen could answer another prompt. Wait one extra verify
+            # window for progress/disk evidence, then fail named.
+            anchor = (self.last_sent_at if self.attempts
+                      else self.prompt_seen_at + self.settle_seconds)
+            if now - anchor >= 2 * self.verify_seconds:
+                return "failed"
+            return "blocked_not_latest"
+        self._baseline_text, self._baseline_disk = output, disk_bytes
+        send(self.attempts)
+        self.attempts += 1
+        self.last_sent_at = now
+        return "sent"
+
+
+def qemu_version(qemu):
+    """First --version line for failure reports (plan-B diagnosis)."""
+    try:
+        result = run_hidden([qemu, "--version"], capture_output=True,
+                            text=True, timeout=8, check=False)
+        line = (result.stdout or result.stderr or "").strip().splitlines()
+        return line[0].strip()[:200] if line else "unknown"
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
 
 
 def _close_qemu(process, qmp):
@@ -522,8 +705,11 @@ def _install_android_x86_once(*, qemu, qemu_img, base_dir, iso, progress=None, t
         if fallback_reason:
             report("accelerator_fallback", 40, fallback_reason)
     command = build_installer_command(qemu, iso, disk, kernel, initrd, log, port, accelerator)
-    report("write_system", 48, "Installing Android-x86 with AUTO_INSTALL=0 targeting QEMU disk index 0; only the isolated managed QCOW2 is writable.")
-    proc, qmp, completed, confirmed = None, None, False, False
+    version = qemu_version(qemu)
+    report("write_system", 48, "Installing Android-x86 with AUTO_INSTALL=0 targeting QEMU disk index 0; only the isolated managed QCOW2 is writable. "
+           f"(accelerator={accelerator}, cpu={CPU_MODEL}, {version})")
+    proc, qmp, completed = None, None, False
+    confirm = _InstallerConfirmState()
     serial_output = log.open("wb", buffering=0)
     stderr_output = stderr_log.open("wb", buffering=0)
     try:
@@ -552,14 +738,52 @@ def _install_android_x86_once(*, qemu, qemu_img, base_dir, iso, progress=None, t
                 output = log.read_text(encoding="utf-8", errors="replace").lower()
             except OSError:
                 output = ""
-            if not confirmed and re.search(
-                r"(are you sure|confirm.{0,80}install|erase.{0,80}(disk|hard)|"
-                r"all data.{0,80}(erase|lost)|yes\s*/\s*no|\[y/n\])",
-                output,
-            ):
-                report("confirm_install", 55, "Responding to an explicit installer confirmation over ttyS0; only the isolated managed QCOW2 is attached.")
-                _confirm_yes_in_installer_dialog(proc.stdin)
-                confirmed = True
+            if "kernel panic" in output:
+                # WHPX PMU panic (live 2026-12-26) must fail named and
+                # fast, not sit at write_system until timeout. On a
+                # hardware accelerator it is an early exit, so the caller
+                # retries once on TCG; the detail carries cpu/version so
+                # a repeat panic is diagnosable without another hang.
+                panic_detail = (
+                    f"[guest_kernel_panic] Android-x86 guest kernel panicked "
+                    f"(accelerator={accelerator}, cpu={CPU_MODEL}, {version}). "
+                    "No .installed marker was written. Serial log: "
+                    + str(log) + ". Last output: " + output[-2000:])
+                if accelerator != "tcg":
+                    raise InstallerEarlyExit(
+                        panic_detail, accelerator=accelerator,
+                        stderr_tail=output[-1500:])
+                raise RuntimeError(panic_detail)
+            if not confirm.verified:
+                try:
+                    disk_bytes = disk.stat().st_size
+                except OSError:
+                    disk_bytes = 0
+                status = confirm.observe(
+                    time.monotonic(), output, disk_bytes,
+                    lambda attempt: _send_confirm_sequence(proc.stdin, attempt))
+                if status == "sent":
+                    report("confirm_install", 55,
+                           "Responding to an explicit installer confirmation "
+                           f"over ttyS0 (attempt {confirm.attempts}/"
+                           f"{len(confirm.sequences)}); only the isolated "
+                           "managed QCOW2 is attached. Waiting to verify "
+                           "the installer actually starts.")
+                elif status == "verified":
+                    report("confirm_install", 58,
+                           "Installer confirmation verified: serial/disk "
+                           "progress shows Android-x86 is installing.")
+                elif status == "failed":
+                    raise RuntimeError(
+                        "[confirm_install_unverified] The installer "
+                        "confirmation dialog never accepted Yes after "
+                        f"{confirm.attempts} bounded attempts "
+                        "(bounded Left+Enter variants only; resends "
+                        "gated on the dialog still being latest) with "
+                        "no serial or disk progress. Setup stopped instead "
+                        "of hanging; no .installed marker was written. "
+                        f"(accelerator={accelerator}, cpu={CPU_MODEL}, "
+                        f"{version}) Serial log: {log}")
             if re.search(r"(installation (is )?complete|installation completed successfully|all done.*reboot|finished installing)", output):
                 completed = True
                 break
@@ -593,7 +817,7 @@ def _install_android_x86_once(*, qemu, qemu_img, base_dir, iso, progress=None, t
                       "No .installed marker was written. "
                       + (f"QEMU stderr: {stderr_tail} " if stderr_tail else "")
                       + "Serial log: " + str(log) + ". Last output: " + tail)
-            if not confirmed and proc.poll() is not None and serial_bytes == 0:
+            if confirm.attempts == 0 and proc.poll() is not None and serial_bytes == 0:
                 raise InstallerEarlyExit(detail, accelerator=accelerator,
                                          stderr_tail=stderr_tail)
             raise RuntimeError(detail)
@@ -619,6 +843,8 @@ def _install_android_x86_once(*, qemu, qemu_img, base_dir, iso, progress=None, t
             "sha256": digest, "iso_sha256": iso_digest, "accelerator": accelerator,
             "serial_log": str(log), "stderr_log": str(stderr_log),
             "accelerator_fallback_reason": fallback_reason, "qemu_command": command,
+            "cpu_model": CPU_MODEL, "qemu_version": version,
+            "confirm_attempts": confirm.attempts,
             "marker_pending_boot_verification": True}
 
 

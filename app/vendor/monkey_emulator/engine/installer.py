@@ -28,11 +28,11 @@ def installer_command(qemu, iso, disk, memory_mb=1536, accelerated=True, acceler
         raise ValueError("Expected a separate virtual disk")
     if not 1024 <= memory_mb <= 1536:
         raise ValueError("Lean installer range is 1024–1536 MB")
-    from engine.qemu_launch import select_accelerator
+    from engine.qemu_launch import cpu_args, select_accelerator
     accel = accelerator or select_accelerator(accelerated)
     if accel not in {"whpx", "kvm", "tcg"}:
         raise ValueError("Invalid QEMU accelerator")
-    return [qemu, "-machine", "q35", "-accel", accel,
+    return [qemu, "-machine", "q35", "-accel", accel, *cpu_args(),
             "-m", str(memory_mb), "-smp", "2", "-cdrom", str(iso),
             "-drive", f"file={disk},format=qcow2,if=virtio",
             "-boot", "order=d", "-device", "virtio-vga",
