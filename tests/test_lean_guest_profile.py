@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app" / "vendor" / "monkey_emulator"))
 
 from engine import ant_legion_runtime as runtime  # noqa: E402
+from engine import installer as experimental_installer  # noqa: E402
 from engine import qemu_launch, unattended_install  # noqa: E402
 
 
@@ -78,6 +79,53 @@ class LeanProfileTests(unittest.TestCase):
             # fresh ~197120-byte QCOW2 header ("not in qcow2 format").
             self.assertIn("cache=writeback", drive)
             self.assertNotIn("cache=none", drive)
+
+    def test_every_qemu_argv_has_exactly_one_pmu_off_cpu(self):
+        # WHPX exposed host PMU counters to the 4.19 guest kernel, which
+        # panicked in intel_pmu_init (live 2026-12-26). Every argv --
+        # installer, guest, experimental installer -- carries exactly one
+        # -cpu qemu64,pmu=off, identical on WHPX/KVM/TCG; host/max would
+        # break WHPX (no host passthrough) and TCG (host invalid).
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            disk = base / unattended_install.DISK_NAME
+            iso, kernel, initrd = base / "a.iso", base / "kernel", base / "initrd.img"
+            for path in (disk, iso, kernel, initrd):
+                path.write_bytes(b"x" * 4096)
+            instance = {"disk": str(disk), "adb_port": 16555,
+                        "display_mode": "none"}
+            for accel in ("whpx", "kvm", "tcg"):
+                with self.subTest(accel=accel), \
+                     patch.object(unattended_install, "verify_iso",
+                                  return_value=iso.resolve()), \
+                     patch.object(runtime, "qemu_binary",
+                                  return_value="qemu-system-x86_64"), \
+                     patch.object(runtime.shutil, "which",
+                                  return_value="qemu-system-x86_64"):
+                    argvs = [
+                        unattended_install.build_installer_command(
+                            "qemu", iso, disk, kernel, initrd,
+                            base / "log", 19055, accel),
+                        qemu_launch.launch_command(
+                            "qemu", disk, accelerator=accel),
+                        runtime.launch_args(instance, accel_override=accel),
+                        experimental_installer.installer_command(
+                            "qemu", iso, disk, accelerator=accel),
+                    ]
+                for args in argvs:
+                    self.assertEqual(args.count("-cpu"), 1, args)
+                    self.assertEqual(
+                        args[args.index("-cpu") + 1], "qemu64,pmu=off")
+                    self.assertNotIn("host", args)
+                    self.assertNotIn("max", args)
+            # Installer kernel belt: clearcpuid=107 clears ARCH_PERFMON
+            # (3*32+11) if a WHPX build still exposes CPUID leaf 0xA.
+            with patch.object(unattended_install, "verify_iso",
+                              return_value=iso.resolve()):
+                args = unattended_install.build_installer_command(
+                    "qemu", iso, disk, kernel, initrd, base / "log",
+                    19055, "whpx")
+            self.assertIn("clearcpuid=107", args[args.index("-append") + 1])
 
     def test_marker_new_8gib_and_legacy_16gib_both_valid(self):
         with tempfile.TemporaryDirectory() as folder:

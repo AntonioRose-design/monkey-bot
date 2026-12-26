@@ -154,6 +154,93 @@ class UnattendedInstallSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "serial console is not writable"):
             unattended_install._confirm_yes_in_installer_dialog(ClosedSerial())
 
+    def test_confirm_state_machine_settles_verifies_and_caps(self):
+        # Live 2026-12-26: one blind Left+Enter hung confirm_install at
+        # 55%. The state machine must settle after the prompt, send
+        # bounded alternate sequences, verify only on serial/disk
+        # progress, and fail named instead of hanging.
+        prompt = ("the installer will erase the whole /dev/sda. "
+                  "are you sure to do so? < yes > < no >")
+        sent = []
+        state = unattended_install._InstallerConfirmState(
+            settle_seconds=2, verify_seconds=30)
+        # No prompt: never sends blind.
+        self.assertEqual(state.observe(0, "booting", 100, sent.append),
+                         "waiting_prompt")
+        self.assertEqual(sent, [])
+        # Prompt seen: settle first, still no send.
+        self.assertEqual(state.observe(10, prompt, 100, sent.append),
+                         "settling")
+        self.assertEqual(state.observe(11, prompt, 100, sent.append),
+                         "settling")
+        self.assertEqual(sent, [])
+        # Settled: attempt 0 (Left+Enter).
+        self.assertEqual(state.observe(12, prompt, 100, sent.append), "sent")
+        self.assertEqual(sent, [0])
+        # Dialog redraw alone is not progress; inside verify window.
+        redraw = prompt + " < yes >< no >"
+        self.assertEqual(state.observe(20, redraw, 100, sent.append),
+                         "verifying")
+        self.assertFalse(state.verified)
+        # Window expires with no progress: attempt 1 (Tab+Enter).
+        self.assertEqual(state.observe(43, redraw, 100, sent.append), "sent")
+        self.assertEqual(sent, [0, 1])
+        # Real installer output verifies; no further sends ever.
+        progress = redraw + " formatting /dev/sda, installing android"
+        self.assertEqual(state.observe(50, progress, 100, sent.append),
+                         "verified")
+        self.assertEqual(state.observe(500, progress, 100, sent.append),
+                         "verified")
+        self.assertEqual(sent, [0, 1])
+
+        # Disk growth alone also verifies.
+        sent2 = []
+        state2 = unattended_install._InstallerConfirmState(
+            settle_seconds=0, verify_seconds=30)
+        state2.observe(0, prompt, 100, sent2.append)
+        state2.observe(1, prompt, 100, sent2.append)
+        grown = 100 + unattended_install.CONFIRM_DISK_GROWTH_BYTES
+        self.assertEqual(state2.observe(5, prompt, grown, sent2.append),
+                         "verified")
+
+        # No progress ever: exactly the capped sequences, then failed.
+        sent3 = []
+        state3 = unattended_install._InstallerConfirmState(
+            settle_seconds=0, verify_seconds=10)
+        now = 0
+        status = state3.observe(now, prompt, 100, sent3.append)
+        while status != "failed":
+            now += 11
+            status = state3.observe(now, prompt, 100, sent3.append)
+            self.assertLess(now, 500, "confirm must be bounded, not hang")
+        self.assertEqual(sent3, [0, 1, 2, 3])
+        self.assertEqual(
+            unattended_install.CONFIRM_SEQUENCES,
+            ((b"\x1b[D", b"\r"), (b"\t", b"\r"), (b"\r",),
+             (b"\x1b[D", b"\r")))
+
+    def test_confirm_sequences_are_separate_flushed_writes(self):
+        class SerialInput:
+            closed = False
+
+            def __init__(self):
+                self.written = []
+                self.flush_count = 0
+
+            def write(self, value):
+                self.written.append(value)
+
+            def flush(self):
+                self.flush_count += 1
+
+        for attempt, expected in enumerate(
+                unattended_install.CONFIRM_SEQUENCES):
+            serial = SerialInput()
+            unattended_install._send_confirm_sequence(
+                serial, attempt, sleep=lambda _s: None)
+            self.assertEqual(serial.written, list(expected))
+            self.assertEqual(serial.flush_count, len(expected))
+
     def test_installed_marker_requires_explicit_live_boot_proof(self):
         with tempfile.TemporaryDirectory() as folder:
             disk = Path(folder) / unattended_install.DISK_NAME

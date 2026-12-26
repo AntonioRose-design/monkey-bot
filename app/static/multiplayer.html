@@ -326,7 +326,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   const logs=Array.isArray(snapshot.logs)?snapshot.logs:[];$('setupLiveConsole').textContent=logs.length?logs.map(line=>'['+(line.stage||'setup')+' · '+(Number(line.progress)||0)+'%] '+line.message).join('\n'):snapshot.message||'Setup details will appear here…';
   $('setupLiveConsole').scrollTop=$('setupLiveConsole').scrollHeight;
   const failed=snapshot.state==='failed';$('setupLiveError').classList.toggle('is-visible',failed);$('setupLiveError').textContent=failed?(snapshot.error||snapshot.message||'Auto-Setup failed.'):'';
-  $('setupLiveTitle').textContent=failed?'Auto-Setup failed':snapshot.state==='completed'?'MonkeyEmu-01 is ready':snapshot.state==='needs_action'?'Setup needs one more step':'Preparing MonkeyEmu-01';
+  $('setupLiveTitle').textContent=failed?'Auto-Setup failed':snapshot.state==='completed'?'MonkeyEmu-01 is ready':snapshot.state==='needs_action'?(stage.number>0?'Setup paused at step '+stage.number+' of 4':'Setup needs your attention'):'Preparing MonkeyEmu-01';
   $('setupLiveDone').hidden=['queued','running'].includes(snapshot.state);
   const result=snapshot.result||{};
   const nextText=result.next_step||snapshot.next_step||'';

@@ -65,6 +65,7 @@ def _popen_visible(*args, **kwargs):
 
 
 from engine.guest_image import GuestImage
+from engine.qemu_launch import cpu_args
 
 PACKAGE = "com.global.antgame"
 OFFICIAL_STORE_URL = "https://play.google.com/store/apps/details?id=" + PACKAGE
@@ -420,7 +421,9 @@ def launch_args(instance: dict, accel_override: str | None = None) -> list[str]:
             raise FileNotFoundError("iproute2 is required to launch QEMU inside the bound VPN namespace.")
         prefix = [ip, "netns", "exec", network_namespace]
     args = [
-        *prefix, qemu, "-machine", "q35", "-accel", accel,
+        # qemu64,pmu=off (qemu_launch.CPU_MODEL): no -cpu let WHPX expose
+        # host PMU counters and the 4.19 guest panicked in intel_pmu_init.
+        *prefix, qemu, "-machine", "q35", "-accel", accel, *cpu_args(),
         "-m", str(MEMORY_MB), "-smp", str(VCPUS),
         "-audiodev", "none,id=noaudio",
         "-monitor", "none",
