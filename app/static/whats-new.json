@@ -230,16 +230,6 @@
       "sha": "f2032eb",
       "status": "merged-not-live-proven",
       "title": "One-button Remote Relay"
-    },
-    {
-      "badge": "Fixed",
-      "body": "Already-done dailies now count as done instead of looping, unknown screens recover safely instead of tapping blind, and Event Sweep ends back on your nest.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 177,
-      "sha": "4ef5309",
-      "status": "merged-not-live-proven",
-      "title": "Daily Farm stops stranding you"
     }
   ]
 }
