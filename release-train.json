@@ -1,1 +1,39 @@
-{"blockedPlatforms":{"iphone-pwa":"device will not power on; no native store build","linux-desktop":"no Linux device available for proof"},"cutAt":"2026-12-25T22:28:00-05:00","knownStale":{"windows-desktop":"77e1afa1"},"pins":{"antMetaEmbedSha":"79c8ac55bc3195ec69d80f8ccd3d1c6434d99682","monkeyBotPinnedSha":"e106ef9ec732d2808be03f33f4ba323799c4767d"},"releaseTrain":"2026.12.25.1","stamp":"ALU-2026.12.25.1","status":"defined-not-live","universes":{"accountmaster":{"commit":"4d88c9a72d639dfa87992efc80bce20701e001e9","repo":"AccountMaster","version":"4.0.0"},"ant-meta":{"commit":"79c8ac55bc3195ec69d80f8ccd3d1c6434d99682","repo":"Ant-META","version":"33.0.0-private.1"},"monkeybot":{"commit":"e106ef9ec732d2808be03f33f4ba323799c4767d","repo":"monkey-bot","version":"0.6.0"},"multiplayer":{"commit":"e106ef9ec732d2808be03f33f4ba323799c4767d","repo":"monkey-bot","version":"0.6.0"}}}
+{
+  "blockedPlatforms": {
+    "iphone-pwa": "device will not power on; no native store build",
+    "linux-desktop": "no Linux device available for proof"
+  },
+  "cutAt": "2026-12-26T07:53:00-05:00",
+  "knownStale": {
+    "windows-desktop": "unproven: pull to monkeybot commit + relaunch + chip screenshot owed"
+  },
+  "pins": {
+    "antMetaEmbedSha": "7d165cdc62685ae306f5fdc54ab53b1fb7d66825",
+    "monkeyBotPinnedSha": "c51444369bed4706b31f257945e8d2cbef538b3c"
+  },
+  "releaseTrain": "2026.12.26.1",
+  "stamp": "ALU-2026.12.26.1",
+  "status": "defined-not-live",
+  "universes": {
+    "accountmaster": {
+      "commit": "973daecc517865009447bf1e37d175cda9ad5a7a",
+      "repo": "AccountMaster",
+      "version": "4.0.0"
+    },
+    "ant-meta": {
+      "commit": "7d165cdc62685ae306f5fdc54ab53b1fb7d66825",
+      "repo": "Ant-META",
+      "version": "33.0.0-private.1"
+    },
+    "monkeybot": {
+      "commit": "c51444369bed4706b31f257945e8d2cbef538b3c",
+      "repo": "monkey-bot",
+      "version": "0.6.0"
+    },
+    "multiplayer": {
+      "commit": "c51444369bed4706b31f257945e8d2cbef538b3c",
+      "repo": "monkey-bot",
+      "version": "0.6.0"
+    }
+  }
+}

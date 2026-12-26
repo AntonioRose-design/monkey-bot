@@ -13,16 +13,16 @@ stamp that differs between surfaces is a failed train, and
 """
 from __future__ import annotations
 
-RELEASE_TRAIN = "2026.12.25.1"
-STAMP = "ALU-2026.12.25.1"
+RELEASE_TRAIN = "2026.12.26.1"
+STAMP = "ALU-2026.12.26.1"
 
 # Frozen manifest commits for this train (full 40-char SHAs).
 # MultiPlayer shares the monkey-bot repo/engine: same commit, own chip.
 MANIFEST_COMMITS = {
-    "monkeybot": "e106ef9ec732d2808be03f33f4ba323799c4767d",
-    "multiplayer": "e106ef9ec732d2808be03f33f4ba323799c4767d",
-    "accountmaster": "4d88c9a72d639dfa87992efc80bce20701e001e9",
-    "ant-meta": "79c8ac55bc3195ec69d80f8ccd3d1c6434d99682",
+    "monkeybot": "c51444369bed4706b31f257945e8d2cbef538b3c",
+    "multiplayer": "c51444369bed4706b31f257945e8d2cbef538b3c",
+    "accountmaster": "973daecc517865009447bf1e37d175cda9ad5a7a",
+    "ant-meta": "7d165cdc62685ae306f5fdc54ab53b1fb7d66825",
 }
 
 UNKNOWN = "unknown"
@@ -44,7 +44,7 @@ def compare_key(stamp: str | None, build_id: str | None) -> str:
 def chip_text(universe: str, build_id: str | None, stamp: str | None = STAMP) -> str:
     """Visible chip, identical prefix on desktop/browser/mobile.
 
-    ``ALU-2026.12.25.1 · monkeybot 0.6.0+e106ef9e`` — stamp first
+    ``ALU-2026.12.26.1 · monkeybot 0.6.0+c5144436`` — stamp first
     (the one comparable value), universe buildId as its proof.
     Falls back honestly when the stamp is unknown.
     """
