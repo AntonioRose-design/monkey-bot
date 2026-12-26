@@ -64,6 +64,8 @@ EVIDENCE_KEYS = _ACTION_EVIDENCE_KEYS + _ACTION_LIST_KEYS + (
     "help_evidences", "donation_already_done", "shield_activations",
     "shield_applied", "shield_item_used", "shield_seconds_remaining",
     "returned_to_nest", "claim_attempts_unverified",
+    "shield_seconds_before", "shield_seconds_after",
+    "owned_shield_count_before", "owned_shield_count_after",
 )
 
 
