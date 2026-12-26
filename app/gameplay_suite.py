@@ -516,14 +516,27 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
     _safe(executor, inspection, diamond_guard, routine)
     if options.get("auto_shield") is not True:
         return {"executor": "windows_adb_inventory_shield", "verified": True, "skipped": "auto shield disabled", "taps": taps}
+    # Shield starts only from the verified Nest HUD (Beard of Oz
+    # 2026-12-25: it safely refused an unknown stranded Quest screen
+    # with zero taps -- correct refusal, wrong start).  Routine
+    # isolation recovers a proven stranded screen to the HUD before
+    # this body runs; anything still unproven here parks named with
+    # zero taps.  Shielding itself is never gated.
+    from .routine_isolation import classify_recovery
+    if classify_recovery(inspection)["screen"] != "nest_hud":
+        raise RuntimeError(
+            "[shield_hud_unverified] Shield: the Nest HUD was not "
+            f"verified on the live frame; observed "
+            f"[{_observed_labels(inspection)}]. Inventory was not used "
+            "and no tap was issued; shielding remains ungated on retry "
+            "from the verified HUD.")
     shield_timer_seconds = strict_shield_timer_seconds
     remaining = shield_timer_seconds(text)
     if remaining is None and not re.search(r"shield|peace protection", text, re.I):
-        raise RuntimeError(
-            "[shield_scene_unknown] Shield: no shield wording/timer on the "
-            f"live frame (scene unknown, conf 0); observed "
-            f"[{_observed_labels(inspection)}]. Inventory was not used and "
-            "no blind tap was issued; shielding remains ungated on retry.")
+        # A verified HUD with no shield wording/timer is an
+        # unshielded nest, not an unknown scene: proceed to the
+        # owned-inventory path with zero remaining.
+        remaining = 0
     threshold = int(options.get("auto_shield_below_minutes", 30)) * 60
     if remaining is not None and remaining > threshold:
         return {"executor": "windows_adb_inventory_shield", "verified": True,
@@ -535,14 +548,22 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
         raise RuntimeError(
             "[shield_timer_unreadable] Shield wording is visible but its "
             "timer could not be read from the same line; inventory was not used.")
-    buff = executor._best_region(inspection, ("Buffs", "Buff", "Bag"))
+    # Manual capture path: HUD Bag -> War tab -> owned 8h Shield Use
+    # (count 17 -> 16, toast, no confirm, no spend).  Bag is the
+    # proven entry; Buffs is only a fallback control.
+    buff = executor._best_region(inspection, ("Bag", "Buffs", "Buff"))
     if buff is None:
         raise RuntimeError(
-            "[shield_entry_not_found] No OCR-confirmed Buffs / Bag control "
-            f"was visible; observed [{_observed_labels(inspection)}].")
+            "[shield_entry_not_found] No OCR-confirmed Bag / Buffs control "
+            f"was visible on the verified HUD; observed "
+            f"[{_observed_labels(inspection)}]. No tap was issued.")
     entry_label = str(buff.get("label") or "")
     inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buff, taps, stop_event)
     if entry_label == "Bag" and not any(parse_shield_inventory(_text(inspection)).values()):
+        war_tab = executor._best_region(inspection, ("War",))
+        if war_tab is not None:
+            inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, war_tab, taps, stop_event)
+    if not any(parse_shield_inventory(_text(inspection)).values()):
         buffs_tab = executor._best_region(inspection, ("Buffs", "Buff"))
         if buffs_tab is not None:
             inspection = executor._tap_verified_region(instance_id, routine, adb_path, adb_serial, inspection, buffs_tab, taps, stop_event)
@@ -570,14 +591,68 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
     after = executor._tap_verified_region(
         instance_id, routine, adb_path, adb_serial, safe_inspection, use, taps, stop_event,
     )
-    renewed = shield_timer_seconds(_text(after))
-    if renewed is None or renewed <= before:
-        raise RuntimeError("Shield Use was tapped, but the live HUD did not confirm an increased shield timer.")
+    # Outcome proof, no spend: the manual Use landed on the Bag War
+    # page with a toast and the owned count dropping 17 -> 16, not
+    # on a HUD timer -- requiring only a HUD timer read a real
+    # success as failure.  Accept any one of: renewed timer above
+    # the pre-Use remaining, an activation toast, or the selected
+    # owned count decreasing.  One recapture for a lagging toast;
+    # the Use control is never tapped twice.
+    def _outcome(frame):
+        renewed_timer = shield_timer_seconds(_text(frame))
+        evidences = []
+        if renewed_timer is not None and renewed_timer > before:
+            evidences.append("shield_timer_increased")
+        if re.search(
+                r"(?:peace shield|shield|protection).{0,40}"
+                r"(?:activated|applied|in effect|successfully)"
+                r"|(?:activated|applied).{0,40}(?:peace shield|shield)",
+                _text(frame), re.IGNORECASE):
+            evidences.append("shield_activation_toast")
+        after_inventory = parse_shield_inventory(_text(frame))
+        if 0 <= after_inventory.get(selected, 0) < inventory.get(selected, 0):
+            evidences.append("owned_shield_count_decreased")
+        return renewed_timer, evidences
+
+    renewed, outcome_evidence = _outcome(after)
+    if not outcome_evidence:
+        after = _capture(executor, instance_id, adb_path, adb_serial)
+        renewed, outcome_evidence = _outcome(after)
+    if not outcome_evidence:
+        raise RuntimeError(
+            "[shield_outcome_unverified] Shield Use was tapped on the "
+            f"owned {selected} row, but no outcome evidence appeared "
+            "(expected increased shield timer, activation toast, or "
+            f"owned count decrease; observed "
+            f"[{_observed_labels(after)}]). Use was not tapped again "
+            "and no diamond spend was issued.")
+    # Return to the verified HUD so the next routine starts clean;
+    # isolation recovery decides the one safe action per frame.
+    returned_to_nest = (
+        classify_recovery(after)["screen"] == "nest_hud")
+    if not returned_to_nest:
+        recover = getattr(executor, "_routine_isolation_recover", None)
+        if recover is not None:
+            try:
+                verdict = recover(
+                    instance_id, adb_path, adb_serial, "shield",
+                    phase="shield_return", stop_event=stop_event)
+                returned_to_nest = bool(verdict.get("recovered"))
+            except Exception:
+                returned_to_nest = False
     record_execution_log(instance_id, routine, "SUCCESS",
-                         f"Used owned {selected}; renewed shield timer verified. Diamond spend: 0.")
-    return {"executor": "windows_adb_inventory_shield", "verified": True,
+                         f"Used owned {selected}; outcome verified "
+                         f"({', '.join(outcome_evidence)}). Diamond spend: 0.")
+    return {"executor": "windows_adb_inventory_shield",
+            "verified": bool(returned_to_nest),
+            "success": bool(returned_to_nest),
+            "reason": (None if returned_to_nest else
+                       "shield_return_to_hud_unverified"),
             "shield_item_used": selected, "inventory": inventory,
-            "shield_seconds_remaining": renewed, "diamond_spend": 0, "taps": taps}
+            "outcome_evidence": outcome_evidence,
+            "returned_to_nest": returned_to_nest,
+            "shield_seconds_remaining": renewed, "diamond_spend": 0,
+            "taps": taps}
 
 
 def _close_modal_if_present(executor, instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event=None):
