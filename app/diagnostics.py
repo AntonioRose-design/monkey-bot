@@ -1,6 +1,7 @@
 """Redacted diagnostics export and first-run health checks.
 
-MonkeyBot writes no log files, so the support story is this bundle: a
+MonkeyBot also writes rotating structured log files
+(app/log_files.py); the support story is still this bundle: a
 bounded, secret-redacted JSON snapshot (recent execution events, failure
 artifacts, per-routine telemetry, first-run health) that a user can copy
 or download and hand to whoever is helping them.  Redaction is applied
@@ -139,6 +140,7 @@ def build_diagnostics_bundle(
     failure_artifacts: list[dict],
     telemetry: Any = None,
     health: Any = None,
+    log_files: Any = None,
     now: datetime | None = None,
 ) -> dict:
     """Assemble the export payload; every field passes redaction."""
@@ -166,6 +168,10 @@ def build_diagnostics_bundle(
         bundle["telemetry_routines"] = redact_value(telemetry)
     if health is not None:
         bundle["first_run_health"] = redact_value(health)
+    if log_files is not None:
+        # Status (names/sizes only) + newest structured records, both
+        # re-redacted here even though log files redact before writing.
+        bundle["log_files"] = redact_value(log_files)
     return bundle
 
 
@@ -196,13 +202,22 @@ def _default_adb_probe() -> str | None:
 
 
 def _default_emulator_probe() -> dict:
-    from .database import connect
+    from .database import connect, rows_to_dicts
+    from .fleet_canonical import canonical_fleet
     with connect() as db:
-        rows = db.execute(
-            "SELECT status, COUNT(*) AS n FROM android_instances GROUP BY status"
-        ).fetchall()
-    by_status = {str(row["status"] or "unknown"): int(row["n"]) for row in rows}
-    return {"registered": sum(by_status.values()), "by_status": by_status}
+        rows = rows_to_dicts(db.execute("SELECT * FROM android_instances").fetchall())
+        try:
+            linked = {str(r[0]) for r in db.execute(
+                "SELECT DISTINCT instance_id FROM instance_characters").fetchall()}
+        except Exception:
+            linked = set()
+    instances = canonical_fleet(rows, linked_ids=linked, disk_truth=True)
+    by_status: dict[str, int] = {}
+    for inst in instances:
+        key = str(inst.get("emulator_state") or inst.get("status") or "unknown")
+        by_status[key] = by_status.get(key, 0) + 1
+    return {"registered": len(instances), "by_status": by_status,
+            "running": sum(1 for i in instances if str(i.get("emulator_state") or "").lower() in ("running","online","ready"))}
 
 
 def _default_ocr_probe() -> str:
@@ -263,8 +278,7 @@ def first_run_health(
         emu = (emulator_probe or _default_emulator_probe)()
         registered = int(emu.get("registered") or 0)
         by_status = emu.get("by_status") or {}
-        running = sum(int(by_status.get(s) or 0)
-                      for s in ("running", "online", "ready"))
+        running = int(emu.get("running") or sum(int(by_status.get(s) or 0) for s in ("running", "online", "ready")))
     except Exception as exc:  # noqa: BLE001
         registered, running = 0, 0
         checks.append(_check(

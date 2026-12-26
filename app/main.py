@@ -24,7 +24,7 @@ import re
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlite3 import IntegrityError
-from .database import connect, initialize_database
+from .database import connect, database_path, initialize_database
 from .maintenance import reconcile_stale_instances
 from .automation import router as automation_router, CATALOG, routine_order_for_profile
 from .emulator_scanner import (
@@ -36,6 +36,10 @@ from . import monkey_emulator_manager
 from .process_utils import run_hidden
 from .network_guard import refresh_direct_pc_states
 from .execution_logs import record_execution_log, get_execution_logs
+from .log_files import (
+    configure_file_logging, flush_file_logging, log_file_status,
+    tail_log_records,
+)
 from .telemetry import recent_routine_runs, routine_stats
 from .diagnostics import (
     build_diagnostics_bundle, collect_failure_artifacts, first_run_health,
@@ -113,6 +117,9 @@ except ImportError as exc:
 
 
 _STARTUP_DISCOVERY_ATTEMPTED = False
+_REDISCOVERY_LOCK = threading.Lock()
+_REDISCOVERY_LAST_ATTEMPT = 0.0
+_REDISCOVERY_RUNNING = False
 _FRAME_CAPTURE_TIMES: dict[str, float] = {}
 _FRAME_CAPTURE_LOCK = threading.Lock()
 harvester = AutoHarvester()
@@ -681,6 +688,12 @@ async def pair_private_network_permission_with_allowed_origin(request: Request, 
 def startup():
     global _STARTUP_DISCOVERY_ATTEMPTED
     _load_runtime_dotenv()
+    # Rotating structured log file (redacted before writing); failure to
+    # open it must never block startup -- status lands in diagnostics.
+    configure_file_logging()
+    logging.getLogger(__name__).info(
+        "MonkeyBot API starting; structured log files %s",
+        "enabled" if log_file_status()["enabled"] else "disabled")
     _configure_discord_redirect_uri()
     _bootstrap_desktop_auth()
     initialize_database()
@@ -904,7 +917,11 @@ class CharacterIncludeUpdate(BaseModel):
 def _diagnostics_payload(instance_id: str | None, limit: int,
                          *, include_context: bool) -> dict:
     bounded = max(1, min(int(limit), 200))
-    events = get_execution_logs(instance_id=instance_id, limit=bounded)
+    try:
+        events = get_execution_logs(instance_id=instance_id, limit=bounded)
+    except Exception as exc:  # export degrades per-section, never 500 wholesale
+        events = [{"level": "ERROR", "label": "Diagnostics",
+                   "message": f"[diagnostics_events_unavailable] {redact_text(exc, limit=300)}"}]
     failure_dir = Path(__file__).resolve().parents[1] / "logs" / "failures"
     telemetry = health = None
     if include_context:
@@ -918,10 +935,13 @@ def _diagnostics_payload(instance_id: str | None, limit: int,
             health = first_run_health()
         except Exception as exc:  # noqa: BLE001
             health = {"error": redact_text(exc, limit=300)}
+    flush_file_logging()
     return build_diagnostics_bundle(
         version=APP_VERSION, instance_id=instance_id, events=events,
         failure_artifacts=collect_failure_artifacts(failure_dir),
-        telemetry=telemetry, health=health)
+        telemetry=telemetry, health=health,
+        log_files={**log_file_status(),
+                   "recent_records": tail_log_records(50)})
 
 
 @app.get("/api/diagnostics/bundle")
@@ -937,8 +957,8 @@ def ai_diagnostic_bundle(instance_id: str | None = None, limit: int = 100):
 @app.get("/api/diagnostics/export")
 def diagnostics_export(instance_id: str | None = None, limit: int = 150):
     """Downloadable diagnostics bundle (events + failures + telemetry
-    + first-run health), redacted.  MonkeyBot writes no log files;
-    this file is the thing to attach when asking for help."""
+    + first-run health + rotating log-file status/recent records),
+    redacted.  This file is the thing to attach when asking for help."""
     payload = _diagnostics_payload(instance_id, limit, include_context=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return JSONResponse(
@@ -1605,7 +1625,7 @@ def _fleet_counts(instances: list[dict]) -> dict:
 
 
 def discover_and_register_instances(include_external=False,
-                                    linked_discovery_keys=None):
+                                    linked_discovery_keys=None, db_path=None):
     """Synchronize the canonical fleet (LDPlayer + Monkey-managed).
 
     External Nox/generic-ADB rows are excluded and pruned unless explicitly
@@ -1614,10 +1634,12 @@ def discover_and_register_instances(include_external=False,
     """
     if not (WINDOWS_ONLY or LINUX_HOST):
         return {'supported': False, 'discovered': 0, 'running': 0, 'stopped': 0, 'instances': []}
+    global _REDISCOVERY_LAST_ATTEMPT
+    _REDISCOVERY_LAST_ATTEMPT = time.monotonic()
     linked_keys = {str(k) for k in (linked_discovery_keys or set())}
     linked_ids: set[str] = set()
     try:
-        with connect() as db:
+        with connect(db_path) as db:
             linked_ids = _linked_instance_ids(db)
             linked_keys |= {str(row[0]) for row in db.execute(
                 """SELECT discovery_key FROM android_instances
@@ -1640,7 +1662,7 @@ def discover_and_register_instances(include_external=False,
         if record.get('provider') in managed_providers
     }
 
-    with connect() as db:
+    with connect(db_path) as db:
         db.execute("""UPDATE android_instances
             SET emulator_state='stopped',status='offline',updated_at=?
             WHERE discovery_key IS NOT NULL""", (checked_at,))
@@ -1898,6 +1920,57 @@ def discover_and_register_instances(include_external=False,
         'counts': counts,
         'instances': instances,
     }
+
+def _maybe_rediscover_instances() -> bool:
+    """Pick up emulators started after MonkeyBot without a manual rescan.
+
+    The fleet UI polls /api/instances every few seconds, but that route only
+    re-read the DB; discovery ran once at startup (or on manual Scan), so a
+    nest started later (e.g. Beard of Oz on its home screen) stayed
+    "not running" and the selector never saw it. Kick a throttled,
+    single-flight background rediscovery; the next poll reflects it.
+    """
+    global _REDISCOVERY_LAST_ATTEMPT, _REDISCOVERY_RUNNING
+    if not (WINDOWS_ONLY or LINUX_HOST):
+        return False
+    if os.getenv('MONKEY_BOT_AUTO_REDISCOVER', '1').strip().lower() in {'0', 'false', 'off', 'no'}:
+        return False
+    # Same headless/test isolation as the automation scheduler: when the
+    # scheduler is off, a fleet poll must not spawn a background host scan
+    # that mutates the DB under the caller (Windows CI: slow scan racing
+    # test teardown/assertions, marking rows stopped/pruning them).
+    if os.getenv('MONKEY_BOT_AUTOMATION_SCHEDULER', '1').strip().lower() in {'0', 'false', 'off', 'no'}:
+        return False
+    try:
+        interval = max(5.0, float(os.getenv('MONKEY_BOT_AUTO_REDISCOVER_SECONDS', '10')))
+    except ValueError:
+        interval = 10.0
+    with _REDISCOVERY_LOCK:
+        if _REDISCOVERY_RUNNING:
+            return False
+        if time.monotonic() - _REDISCOVERY_LAST_ATTEMPT < interval:
+            return False
+        _REDISCOVERY_RUNNING = True
+        _REDISCOVERY_LAST_ATTEMPT = time.monotonic()
+
+    # Capture the DB this poll belongs to: the background scan must never
+    # write into a different database if MONKEY_BOT_DB changes while the
+    # (slow, Windows) host scan is still running.
+    captured_db_path = database_path()
+
+    def _run():
+        global _REDISCOVERY_RUNNING
+        try:
+            discover_and_register_instances(db_path=captured_db_path)
+        except Exception:
+            logging.getLogger(__name__).exception("Background emulator rediscovery failed")
+        finally:
+            with _REDISCOVERY_LOCK:
+                _REDISCOVERY_RUNNING = False
+
+    threading.Thread(target=_run, name='monkeybot-emulator-rediscovery', daemon=True).start()
+    return True
+
 
 @app.post('/api/instances/discover')
 def discover_instances(include_external: bool = False):
@@ -2930,6 +3003,7 @@ def _enforce_protected_bot_off(db, rows) -> list[str]:
 @app.get('/api/instances')
 def list_instances(include_external: bool = False):
     """Canonical fleet by default; include_external is the explicit opt-in."""
+    _maybe_rediscover_instances()
     with connect() as db:
         rows = db.execute('''SELECT id,name,provider,region,status,endpoint,host_id,created_at,
             updated_at,last_seen_at,discovery_key,emulator_engine,emulator_index,adb_port,
