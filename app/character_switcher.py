@@ -317,7 +317,7 @@ class CharacterSwitcher:
                 opened.load()
                 image = opened.convert("RGB")
             data = pytesseract.image_to_data(
-                image, lang="eng", config="--psm 11", output_type=Output.DICT,
+                image, lang="eng", config="--psm 11", output_type=Output.DICT, timeout=10,
             )
             parsed = parse_character_cards(data, image.width, image.height, image)
             parsed.update({
@@ -1057,7 +1057,9 @@ class CharacterSwitcher:
         inspection = self._open_manage_characters(adb_path, adb_serial)
         discovered: dict[tuple[str, str], dict] = {}
         reached_bottom = False
+        no_progress_scrolls = 0
         for _ in range(limit):
+            before_count = len(discovered)
             parsed = parse_character_cards(
                 self._ocr_data_from_inspection(inspection),
                 inspection["image"].width, inspection["image"].height,
@@ -1081,6 +1083,9 @@ class CharacterSwitcher:
             if parsed["has_new_character"]:
                 reached_bottom = True
                 break
+            no_progress_scrolls = no_progress_scrolls + 1 if len(discovered) == before_count else 0
+            if no_progress_scrolls >= 3:
+                raise RuntimeError("[scan_roster_no_progress] Roster scroll found no new characters in 3 scrolls; roster left untouched, emulator not closed.")
             inspection = self._scroll_down(adb_path, adb_serial, inspection)
         if not reached_bottom:
             raise RuntimeError("Discovery did not reach the New Character sentinel; the list was not treated as complete.")
@@ -1108,7 +1113,7 @@ class CharacterSwitcher:
             raise RuntimeError("Tesseract was not found; character OCR is unavailable.")
         pytesseract.pytesseract.tesseract_cmd = command
         return pytesseract.image_to_data(
-            inspection["image"], lang="eng", config="--psm 11", output_type=Output.DICT,
+            inspection["image"], lang="eng", config="--psm 11", output_type=Output.DICT, timeout=10,
         )
 
     def scan_all(self, instance_id: str, adb_path: str, adb_serial: str) -> list[dict]:

@@ -917,7 +917,11 @@ class CharacterIncludeUpdate(BaseModel):
 def _diagnostics_payload(instance_id: str | None, limit: int,
                          *, include_context: bool) -> dict:
     bounded = max(1, min(int(limit), 200))
-    events = get_execution_logs(instance_id=instance_id, limit=bounded)
+    try:
+        events = get_execution_logs(instance_id=instance_id, limit=bounded)
+    except Exception as exc:  # export degrades per-section, never 500 wholesale
+        events = [{"level": "ERROR", "label": "Diagnostics",
+                   "message": f"[diagnostics_events_unavailable] {redact_text(exc, limit=300)}"}]
     failure_dir = Path(__file__).resolve().parents[1] / "logs" / "failures"
     telemetry = health = None
     if include_context:

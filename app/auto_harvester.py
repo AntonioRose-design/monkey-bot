@@ -994,7 +994,7 @@ class AutoHarvester:
                 ocr_image,
                 lang="eng",
                 config="--psm 11",
-                output_type=Output.DICT,
+                output_type=Output.DICT, timeout=10,
             )
         except Exception as exc:
             if rapid_fallback:
