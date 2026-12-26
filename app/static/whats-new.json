@@ -103,6 +103,14 @@
   ],
   "monkeybot": [
     {
+      "badge": "Fixed",
+      "body": "Home and Daily Quest no longer clip at the bottom of the window and the Scan All Pages button no longer floats over the Vision mirror or Harvest Library: it lives in the top bar and each column scrolls inside the window. Included in this build; it counts as proven only after it works on a real setup.",
+      "curated": true,
+      "date": "2026-12-26",
+      "status": "merged-not-live-proven",
+      "title": "Home fits the window, scan button out of the way"
+    },
+    {
       "badge": "Improved",
       "body": "What's New now updates automatically by default, newest first, with one entry per universe. Alliance Hub, Alliance Tasks, and bubble protection now earn proof credit only for real outcomes: a verified gift claim or proven help, a verified tech donation, or a real bubble activation. Nothing-pending, already-done, and bubble skips are honest neutrals with no credit, and taps alone never count. Included in this build; it counts as proven only after clean bot runs on a real setup.",
       "curated": true,
@@ -230,16 +238,6 @@
       "sha": "f2032eb",
       "status": "merged-not-live-proven",
       "title": "One-button Remote Relay"
-    },
-    {
-      "badge": "Fixed",
-      "body": "Already-done dailies now count as done instead of looping, unknown screens recover safely instead of tapping blind, and Event Sweep ends back on your nest.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 177,
-      "sha": "4ef5309",
-      "status": "merged-not-live-proven",
-      "title": "Daily Farm stops stranding you"
     }
   ]
 }
