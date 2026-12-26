@@ -32,7 +32,7 @@ main{width:100%;max-width:none;margin:0 auto;padding:24px 24px 110px;min-height:
 @media(max-width:1000px){.hero{grid-template-columns:1fr}.toolbar{grid-template-columns:1fr 1fr 1fr}.instance{grid-template-columns:1fr auto}.meta{grid-column:1}.actions{grid-column:1/-1;justify-content:flex-start}.source-row{grid-template-columns:1fr 1fr}}
 @media(max-width:650px){.top{height:auto;min-height:68px;padding:12px 14px;align-items:flex-start}.top-actions .connection{display:none}.brand h1{font-size:15px}.top-actions button{padding:8px;font-size:10px}main{padding:13px}.hero-main{padding:19px}.hero-side{padding:15px}.kpis{gap:6px}.kpi{padding:9px}.kpi b{font-size:20px}.toolbar{grid-template-columns:1fr 1fr}.toolbar input{grid-column:1/-1}.instance{grid-template-columns:1fr}.meta{grid-column:auto}.actions{grid-column:auto}.auto-manage{margin-left:0}.source-row{grid-template-columns:1fr;gap:4px}}
 /* Quick Actions — Your nests and windows identity (never generic navy/gold). */
-.quick-actions-trigger{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(139,92,246,.4)!important;background:linear-gradient(135deg,color-mix(in srgb,#8b5cf6 18%,transparent),transparent 70%)!important;color:#f1eaff!important}
+.quick-actions-trigger.quick-actions-trigger{display:inline-flex;align-items:center;gap:7px;border:1px solid rgba(139,92,246,.4);background:linear-gradient(135deg,color-mix(in srgb,#8b5cf6 18%,transparent),transparent 70%);color:#f1eaff}
 #quickActionsModal{position:fixed;inset:0;z-index:20000;display:none;place-items:start center;padding:8vh 16px 24px;background:rgba(2,5,10,.76);backdrop-filter:blur(12px) saturate(1.15)}
 #quickActionsModal.is-open{display:grid}
 .quick-actions-panel{width:min(720px,100%);max-height:84vh;overflow:auto;border:1px solid #8b5cf6;border-radius:22px;background:radial-gradient(560px 260px at 12% -10%,rgba(139,92,246,.32),transparent 62%),linear-gradient(165deg,#221343,#180d2e 58%,#0d0618);color:#f1eaff;box-shadow:0 32px 90px rgba(0,0,0,.62),0 0 30px color-mix(in srgb,#8b5cf6 40%,transparent);animation:qaRise .22s cubic-bezier(.22,.61,.21,1)}
@@ -44,7 +44,7 @@ main{width:100%;max-width:none;margin:0 auto;padding:24px 24px 110px;min-height:
 .quick-actions-header b,.quick-actions-header strong{display:block;font-size:20px;line-height:1.15;color:#f1eaff;letter-spacing:.01em;text-transform:none}
 .quick-actions-header p{margin:2px 0 0;color:#b3a3d9;font-size:12px}
 .quick-actions-search{display:flex;align-items:center;gap:10px;padding:12px 19px;border-bottom:1px solid rgba(139,92,246,.4);color:#c4b5fd}
-.quick-actions-search input{flex:1;min-width:0;border:0!important;outline:0!important;background:transparent!important;box-shadow:none!important;min-height:0!important;padding:2px 0!important;color:#f1eaff;font-size:15px;font-family:inherit}
+.quick-actions-search.quick-actions-search input{flex:1;min-width:0;border:0;outline:0;background:transparent;box-shadow:none;min-height:0;padding:2px 0;color:#f1eaff;font-size:15px;font-family:inherit}
 .quick-actions-search input::placeholder{color:#b3a3d9}
 .quick-actions-panel kbd{padding:3px 7px;border:1px solid rgba(139,92,246,.4);border-bottom-width:2px;border-radius:5px;color:#b3a3d9;font:700 9px ui-monospace,monospace}
 .quick-actions-section{display:flex;align-items:center;gap:9px;padding:14px 19px 4px;color:#c4b5fd;font-size:9px;font-weight:900;letter-spacing:.2em;text-transform:uppercase}
@@ -61,7 +61,7 @@ main{width:100%;max-width:none;margin:0 auto;padding:24px 24px 110px;min-height:
 .quick-actions-empty{padding:22px;text-align:center;color:#b3a3d9}
 .quick-actions-foot{display:flex;flex-wrap:wrap;gap:8px 16px;padding:11px 19px 15px;border-top:1px solid rgba(139,92,246,.4);color:#b3a3d9;font-size:10.5px}
 .quick-actions-foot span{display:inline-flex;align-items:center;gap:5px}
-@media(max-width:680px){#quickActionsModal{place-items:end center;padding:0}.quick-actions-grid{grid-template-columns:1fr}.quick-actions-panel{max-height:92dvh;border-radius:22px 22px 0 0;border-bottom:0}.quick-actions-search input{font-size:16px}}
+@media(max-width:680px){#quickActionsModal{place-items:end center;padding:0}.quick-actions-grid{grid-template-columns:1fr}.quick-actions-panel{max-height:92dvh;border-radius:22px 22px 0 0;border-bottom:0}.quick-actions-search.quick-actions-search input{font-size:16px}}
 @media(prefers-reduced-motion:reduce){.quick-actions-panel{animation:none}.quick-actions-grid button{transition:none}}
 .runtime-control-strip{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px 24px;background:rgba(8,10,18,.94);border-bottom:1px solid rgba(6,182,212,.2)}
 .runtime-control-strip .runtime-kicker{margin-right:4px;color:#9aa4bd;font-size:9px;font-weight:900;letter-spacing:.15em}
@@ -213,7 +213,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Already open — refresh this page</small></span></button>
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Find emulators already on this PC</small></span></button>
   <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Copy the game from an emulator on this PC</small></span></button>
-  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>Open What's New</b><small>Open MonkeyBot release notes</small></span></button>
+  <button type="button" data-quick-action="open-whats-new"><span class="qa-icon" aria-hidden="true">✦</span><span class="qa-copy"><b>What's New</b><small>Monkey MultiPlayer updates</small></span></button>
   </div><div class="quick-actions-section">Universe Portal</div><div class="quick-actions-grid"><button type="button" data-quick-action="switch-monkeybot"><span class="qa-icon" aria-hidden="true">●</span><span class="qa-copy"><b>Switch Universe · 1 · MonkeyBot</b><small>Open MonkeyBot Desktop</small></span></button>
   <button type="button" data-quick-action="switch-multiplayer"><span class="qa-icon" aria-hidden="true">▣</span><span class="qa-copy"><b>Switch Universe · 2 · Monkey MultiPlayer</b><small>Open the instance manager</small></span></button>
   <button type="button" data-quick-action="switch-accountmaster"><span class="qa-icon" aria-hidden="true">⬡</span><span class="qa-copy"><b>Switch Universe · 3 · AccountMaster</b><small>Open the Universe portal</small></span></button>
@@ -970,7 +970,6 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
    if(actionName==='auto-setup-emulator'){$('autoSetup').click();return}
    if(actionName==='scan-pc-emulators'){$('discover').click();return}
    if(actionName==='sync-ant-legion-apk'){$('syncApk').click();return}
-   if(actionName==='open-whats-new'){window.open('http://localhost:8000/','_blank','noopener,noreferrer');status.textContent='Opened MonkeyBot Desktop. Use its What’s New control.';return}
    const urls={'switch-accountmaster':'https://accountmaster.pages.dev/','switch-ant-meta':'https://accountmaster.pages.dev/ant-meta/index.html','switch-monkeybot':'http://localhost:8000/','switch-multiplayer':'http://localhost:8000/?view=multiplayer'};
    if(urls[actionName]){window.location.assign(urls[actionName]);return}
   }catch(error){status.textContent=error.message||'Quick Action failed.'}

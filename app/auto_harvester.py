@@ -868,13 +868,15 @@ class AutoHarvester:
         # produces an empty frame (common on stylized/low-contrast game labels).
         rapid_words = None
         try:
-            from .ocr_second_pass import rapidocr_words_compat, second_pass_rapidocr
+            from .ocr_second_pass import (
+                empty_ocr_fallback_words, rapidocr_words_compat)
             rapid_words = rapidocr_words_compat(image)
             if not rapid_words:
                 # P1 second pass: empty/failure must not suppress fallback.
-                # ROI upscale+contrast RapidOCR retry first; if still empty,
-                # fall through to Tesseract --psm 11 below.
-                retry = second_pass_rapidocr(image)
+                # Full-frame ROI upscale retry, then cropped bottom-HUD /
+                # top strips (2026-12-25 empty-OCR HUD frame); if still
+                # empty, fall through to Tesseract --psm 11 below.
+                retry = empty_ocr_fallback_words(image)
                 if retry:
                     rapid_words = retry
         except Exception as exc:

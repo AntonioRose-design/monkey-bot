@@ -243,6 +243,35 @@ def second_pass_rapidocr(image: Image.Image, roi_norm=None, scale: int = 2,
     return mapped
 
 
+def empty_ocr_fallback_words(image: Image.Image,
+                             rapid_fn: Callable | None = None) -> list[dict]:
+    """Bounded OCR-empty fallback: full-frame, then cropped strips.
+
+    Live failure (2026-12-25): a nest HUD frame OCR'd completely empty
+    (scene unknown, 0 regions) although the Quests/Bag/Mail/Alliance/
+    More bottom-bar labels were plainly visible, so Daily Quest failed
+    entry_not_found with no tap.  After the full-frame second pass,
+    retry RapidOCR on the bottom HUD strip and then the top strip,
+    upscaled harder; boxes are mapped back to full-frame coordinates
+    by :func:`second_pass_rapidocr`.  First non-empty result wins;
+    still-empty returns [] and callers fail closed with a named code
+    (never a blind tap, never Android Back at HUD/unknown).
+    """
+    attempts = (
+        (None, 2, "full_frame"),
+        ((0.0, 0.74, 1.0, 1.0), 3, "bottom_hud_strip"),
+        ((0.0, 0.0, 1.0, 0.26), 3, "top_strip"),
+    )
+    for roi_norm, scale, tag in attempts:
+        words = second_pass_rapidocr(
+            image, roi_norm=roi_norm, scale=scale, rapid_fn=rapid_fn)
+        if words:
+            for item in words:
+                item["ocr_fallback"] = tag
+            return words
+    return []
+
+
 def tesseract_words_psm11(image: Image.Image, command: str | None,
                           data_fn: Callable | None = None,
                           min_confidence: float = 20.0) -> list[dict] | None:
