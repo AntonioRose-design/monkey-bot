@@ -8,6 +8,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import Mock, patch
 
+from app.adb_stability import clear_registry, register_identity
 from app.auto_harvester import AutoHarvester, canonical_button_label
 from app.runtime_worker import (
     DirectADBExecutor,
@@ -517,14 +518,23 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
     def test_adb_tap_uses_the_selected_loopback_port_and_exact_coordinates(self):
         executor = DirectADBExecutor(harvester=object(), sleeper=lambda _seconds: None)
         completed = CompletedProcess(
-            ["adb.exe"], 0, stdout="", stderr=""
+            ["adb.exe"], 0, stdout=b"", stderr=b""
         )
-        with patch("app.runtime_worker.run_hidden", return_value=completed) as run:
-            executor._tap("C:/LDPlayer/adb.exe", 5555, 410, 286)
+        # Input identity guard: tap only a resolved/registered instance,
+        # through the central transport (canonical serial + reconnect).
+        clear_registry()
+        register_identity("C:/LDPlayer/adb.exe", "127.0.0.1:5555", index=0)
+        try:
+            with patch("app.adb_transport.run_adb_command",
+                       return_value=completed) as run:
+                executor._tap("C:/LDPlayer/adb.exe", 5555, 410, 286)
+        finally:
+            clear_registry()
+        self.assertEqual(run.call_args.args[0], "C:/LDPlayer/adb.exe")
+        self.assertEqual(run.call_args.args[1], "127.0.0.1:5555")
         self.assertEqual(
-            run.call_args.args[0],
-            ["C:/LDPlayer/adb.exe", "-s", "127.0.0.1:5555",
-             "shell", "input", "tap", "410", "286"],
+            run.call_args.args[2],
+            ["shell", "input", "tap", "410", "286"],
         )
 
     def test_named_tap_targets_individual_settings_word_bounds(self):
