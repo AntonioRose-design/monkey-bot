@@ -211,8 +211,11 @@ def _enqueue_one_profile(db,profile,current,ts,fresh_after):
     """
     last=parse(profile["last_run_at"])
     if last and current<last+timedelta(hours=int(profile["cooldown_hours"])):return None
-    active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
-        (profile["nest_id"],profile["routine_key"])).fetchone()
+    # A pre-migration legacy Daily Quest selection queues as the single
+    # consolidated routine, never as a second duplicate task.
+    routine_key=canonical_routine_key(profile["routine_key"])
+    active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key IN (?,?) AND status IN ('queued','claimed','running') LIMIT 1",
+        (profile["nest_id"],routine_key,profile["routine_key"])).fetchone()
     if active:return None
     if str(profile["nest_id"]).startswith("character:"):
         character_id=str(profile["nest_id"])[len("character:"):]
@@ -243,8 +246,8 @@ def _enqueue_one_profile(db,profile,current,ts,fresh_after):
     if not instance:return None
     db.execute("""INSERT INTO automation_tasks(id,nest_id,routine_key,instance_id,status,payload_json,attempt_count,max_attempts,created_at,updated_at,available_at)
         VALUES(?,?,?,?, 'queued',?,0,5,?,?,?)""",
-        (str(uuid4()),profile["nest_id"],profile["routine_key"],instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
-    return (instance["id"],profile["routine_key"])
+        (str(uuid4()),profile["nest_id"],routine_key,instance["id"],json.dumps({"source":"routine_scheduler"}),ts,ts,ts))
+    return (instance["id"],routine_key)
 
 def enqueue_due_tasks(current=None):
     current=(current or datetime.now(timezone.utc)).astimezone(timezone.utc); ts=current.isoformat(); count=0

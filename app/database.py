@@ -381,7 +381,7 @@ def consolidate_daily_quest_routine(connection) -> None:
         "UPDATE instance_routine_status SET routine_key='daily_quest' "
         "WHERE routine_key='daily_quests'")
     for row in connection.execute(
-            "SELECT nest_id, routine_order_json FROM nest_routine_orders"):
+            "SELECT nest_id, routine_order_json FROM nest_routine_orders").fetchall():
         try:
             order = json.loads(row['routine_order_json'] or '[]')
         except (ValueError, TypeError):
