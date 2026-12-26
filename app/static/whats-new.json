@@ -2,6 +2,14 @@
   "monkey-emulator": [
     {
       "badge": "Improved",
+      "body": "Monkey MultiPlayer has its own What's New, updated automatically by default and separate from MonkeyBot. Emulators started after MonkeyBot are picked up by fleet rediscovery. Included in this build; it counts as proven only after it works on a real setup.",
+      "curated": true,
+      "date": "2026-12-26",
+      "status": "merged-not-live-proven",
+      "title": "MultiPlayer What's New stays current"
+    },
+    {
+      "badge": "Improved",
       "body": "Pressing Refresh now loads the newest version instead of an old saved copy. Included in this build. It counts as proven only after it works on a real setup.",
       "curated": true,
       "date": "2026-12-24",
@@ -32,7 +40,7 @@
     },
     {
       "badge": "Improved",
-      "body": "MonkeyBot is amber, Monkey Emulator is violet \u2014 each world has its own colour. Included in this build. It counts as proven only after it works on a real setup.",
+      "body": "MonkeyBot is amber, Monkey Emulator is violet — each world has its own colour. Included in this build. It counts as proven only after it works on a real setup.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 188,
@@ -52,7 +60,7 @@
     },
     {
       "badge": "Improved",
-      "body": "Dropped emulator connections reconnect themselves through MonkeyBot's new Self-Healing \u2014 no manual serial typing, no global restarts.",
+      "body": "Dropped emulator connections reconnect themselves through MonkeyBot's new Self-Healing — no manual serial typing, no global restarts.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 181,
@@ -78,6 +86,14 @@
     }
   ],
   "monkeybot": [
+    {
+      "badge": "Improved",
+      "body": "What's New now updates automatically by default, newest first, with one entry per universe. A stale What's New blocks the release instead of quietly falling behind. Included in this build; it counts as proven only after it works on a real setup.",
+      "curated": true,
+      "date": "2026-12-26",
+      "status": "merged-not-live-proven",
+      "title": "What's New stays current on its own"
+    },
     {
       "badge": "Improved",
       "body": "MonkeyBot wakes up ready, so pressing Run Now gets going sooner. Included in this build. It counts as proven only after it works on a real setup.",
@@ -110,7 +126,7 @@
     },
     {
       "badge": "New",
-      "body": "New updates appear here automatically \u2014 in plain language, newest first. Included in this build. It counts as proven only after it works on a real setup.",
+      "body": "New updates appear here automatically — in plain language, newest first. Included in this build. It counts as proven only after it works on a real setup.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 197,
@@ -150,7 +166,7 @@
     },
     {
       "badge": "Improved",
-      "body": "MonkeyBot is amber, Monkey Emulator is violet \u2014 each world has its own colour. Included in this build. It counts as proven only after it works on a real setup.",
+      "body": "MonkeyBot is amber, Monkey Emulator is violet — each world has its own colour. Included in this build. It counts as proven only after it works on a real setup.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 188,
@@ -171,7 +187,7 @@
     },
     {
       "badge": "New",
-      "body": "MonkeyBot watches its emulators and reconnects dropped ADB on its own \u2014 bounded, backoff-protected, never a global restart. Every heal is recorded in the Self-Healing panel.",
+      "body": "MonkeyBot watches its emulators and reconnects dropped ADB on its own — bounded, backoff-protected, never a global restart. Every heal is recorded in the Self-Healing panel.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 181,
@@ -181,7 +197,7 @@
     },
     {
       "badge": "Improved",
-      "body": "Command deck on top, KPI cards, a success donut, per-routine bars, and health chips. Merged \u2014 not live-proven until it runs on a real setup.",
+      "body": "Command deck on top, KPI cards, a success donut, per-routine bars, and health chips. Merged — not live-proven until it runs on a real setup.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 180,
@@ -191,7 +207,7 @@
     },
     {
       "badge": "New",
-      "body": "Generate my setup creates everything for you; paste one settings block into your relay, connect, and after that it's a single Connect button. Merged \u2014 not live-proven until a real relay connection confirms it.",
+      "body": "Generate my setup creates everything for you; paste one settings block into your relay, connect, and after that it's a single Connect button. Merged — not live-proven until a real relay connection confirms it.",
       "curated": true,
       "date": "2026-12-24",
       "pr": 179,
@@ -208,16 +224,6 @@
       "sha": "4ef5309",
       "status": "merged-not-live-proven",
       "title": "Daily Farm stops stranding you"
-    },
-    {
-      "badge": "Fixed",
-      "body": "No more commander-profile detour. Configured tier, quantity slider, green Train only \u2014 Train Now and diamond spends stay blocked, always.",
-      "curated": true,
-      "date": "2026-12-21",
-      "pr": 176,
-      "sha": "9643eb6",
-      "status": "merged-not-live-proven",
-      "title": "Train Ants goes to the habitats"
     }
   ]
 }

@@ -38,5 +38,17 @@
         "app/vendor/monkey_emulator/engine/ant_legion_cli.py"
       ]
     }
+  ],
+  "whats_new_max_stale_days": 1,
+  "whats_new_universes": [
+    "monkeybot",
+    "monkey-emulator"
+  ],
+  "whats_new_toggle_patterns": [
+    "whats[-_ ]?new[^\\n]{0,80}(toggle|opt[-_ ]?in|checkbox|switch)",
+    "(toggle|opt[-_ ]?in|checkbox|switch)[^\\n]{0,80}whats[-_ ]?new",
+    "whatsNew(AutoUpdate|Enabled|OptIn)\\s*[:=]\\s*false",
+    "whats[-_ ]?new[^\\n]{0,40}auto[-_ ]?update[^\\n]{0,40}(prompt[-_ ]?only|opt[-_ ]?in|disabled|off\\b)",
+    "updateChannel\\s*[:=]\\s*['\\\"](prompt|manual|opt-in|off)['\\\"]"
   ]
 }
