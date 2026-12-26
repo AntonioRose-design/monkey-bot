@@ -14,7 +14,6 @@ names the Vision slot; routine count is derived from the loaded profile
 is consolidated, truthful before that); health summary/guidance name
 the failing check, its detail, and its action.
 """
-import re
 import shutil
 import subprocess
 import unittest
