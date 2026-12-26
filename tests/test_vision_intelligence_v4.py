@@ -62,8 +62,9 @@ class VisionIntelligenceV4Tests(unittest.TestCase):
                 self.assertGreaterEqual(result["confidence"], 0.70)
                 self.assertIn("signature", result)
         # Tech audit P2 added alliance/mail/bag/snail/peanut/daisy/
-        # commander_info/building_detail destination scenes.
-        self.assertEqual(len(SCENES), 20)
+        # commander_info/building_detail destination scenes;
+        # alliance_member_log added 2026-12-25 (Member Log cascade).
+        self.assertEqual(len(SCENES), 21)
 
     def test_remote_currency_hud_labels_do_not_classify_an_unrelated_center_control_as_store(self):
         image = Image.new("RGB", (960, 540), (18, 22, 30))

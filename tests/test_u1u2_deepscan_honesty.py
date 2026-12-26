@@ -2,7 +2,7 @@
 
 Universe order 1 MonkeyBot, 2 Monkey MultiPlayer, 3 AccountMaster,
 4 Ant META everywhere; no static Connected pill; catalog-true routine
-count (50 catalog + Deep Tally = 51 runnable, app/licensing.py); every
+count derived from the loaded profile (+ Deep Tally); every
 button wired; whole-scene images (contain, never cover-crop); one
 Create Instance; SCAN ALL PAGES reserves space instead of overlapping.
 """
@@ -49,8 +49,13 @@ class HonestStatusTests(unittest.TestCase):
         for page in (INDEX,):
             self.assertNotIn("44+ Routines", page)
             self.assertNotIn("45 ROUTINES", page)
-        self.assertIn("51 runnable routines", INDEX)
-        self.assertIn("50 MATRIX PROFILES · 51 RUNNABLE", INDEX)
+        # Count is derived from the loaded Matrix profile (+ Deep Tally),
+        # so it stays catalog-true across the Daily Quest consolidation
+        # (49 Matrix + Deep Tally = clean 50 runnable) instead of a
+        # hardcoded 50/51 that goes stale.
+        self.assertIn("const matrixCount=(profile.routines||[]).length", INDEX)
+        self.assertIn("matrixCount+' MATRIX PROFILES", INDEX)
+        self.assertNotIn("50 MATRIX PROFILES · 51 RUNNABLE", INDEX)
         self.assertNotIn("44 routine profiles", INDEX)
         self.assertNotIn("43 routine profiles", INDEX)
 
@@ -121,11 +126,16 @@ class ParityContradictionTests(unittest.TestCase):
         self.assertIn("'BOT QUEUED'", INDEX.split("const botTag=")[1].split(";")[0])
 
     def test_fleet_one_canonical_count(self):
+        # One truth in fleet_canonical: Fleet Command serves the same
+        # disk-backed canonical fleet as /api/instances and /api/state;
+        # index.html has no second client-side fleet definition.
         fleet = (ROOT / "app/fleet_command.py").read_text(encoding="utf-8")
-        self.assertIn("TRIM(name)", fleet)
+        self.assertIn("canonical_fleet(fleet, linked_ids=linked_ids, disk_truth=True)", fleet)
         self.assertIn('"total": len(fleet)', fleet)
+        self.assertIn('"named_ldplayer9":', fleet)
         self.assertIn('"bot_on":', fleet)
-        self.assertIn("remapInstanceId", INDEX)
+        self.assertNotIn("remapInstanceId", INDEX)
+        self.assertIn("item.named_ldplayer9", INDEX)
         simple = (STATIC / "simple-mode.js").read_text(encoding="utf-8")
         self.assertIn("fleet.has(e[0])", simple)
 

@@ -1,6 +1,6 @@
 """Failure-labeling dataset (audit P3) + relay incident-evidence export (P6).
 
-Failure labeling is AUTOMATIC (Antonio, 2026-12-24): every routine failure
+Failure labeling is AUTOMATIC (Beard, 2026-12-24): every routine failure
 is labeled by the executor itself -- scene, expected vs observed, failure
 code and OCR evidence, plus the failure frame when one was captured -- and
 appended to this dataset with no manual "Label Failure" step. The manual
@@ -91,6 +91,41 @@ def sanitize_ocr_evidence(text: Any = "", regions: Any = None) -> dict[str, Any]
         "regions": clean_regions,
         "labels": [item["label"] for item in clean_regions],
     })
+
+
+_EXIT_MARKERS = ("exit the game", "quit the game", "would you like to exit",
+                 "do you want to exit", "leave the game")
+_HUD_ANCHORS = ("quests", "bag", "mail", "alliance", "more")
+
+
+def refine_failure_scene(scene: str, *, ocr_text: str = "",
+                         ocr_labels: Any = None, error: str = "") -> str:
+    """Name an unclassified failure frame accurately for Jungle Vision.
+
+    "unknown" alone hid three different defects (2026-12-25): an
+    OCR-empty HUD frame, a HUD misread as a popup, and the exit-game
+    prompt raised by Android Back at the HUD.  Refine only from
+    evidence on the frame itself; a proven scene is never overwritten.
+    """
+    text = " ".join([str(ocr_text or "")]
+                    + [str(x) for x in (ocr_labels or [])]).casefold()
+    if any(marker in text for marker in _EXIT_MARKERS):
+        return "exit_game_prompt"
+    base = str(scene or "").strip() or "unknown_no_frame"
+    if base not in {"unknown", "unknown_no_frame"}:
+        return base
+    if not text.strip():
+        # unknown_no_frame = nothing was captured; unknown + a captured
+        # frame with zero OCR is the distinct OCR-empty defect.
+        return base if base == "unknown_no_frame" else "unknown_ocr_empty"
+    anchors = sum(1 for a in _HUD_ANCHORS
+                  if re.search(rf"\b{a}\b", text))
+    if anchors >= 3:
+        return "nest_hud_ocr_anchors"
+    if "popup" in str(error or "").casefold() and "parked" in str(
+            error or "").casefold():
+        return "unknown_popup_parked"
+    return base
 
 
 def derive_expected_observed(error: str, *, scene: str = "",
@@ -243,7 +278,12 @@ class FailureDataset:
         optional manual correction is for).
         """
         routine = str(routine or "").strip() or "unknown_routine"
-        scene = str(scene or "").strip() or "unknown_no_frame"
+        scene = refine_failure_scene(
+            str(scene or "").strip() or "unknown_no_frame",
+            ocr_text=ocr_text,
+            ocr_labels=[r.get("label") for r in (ocr_regions or [])
+                        if isinstance(r, dict)],
+            error=error)
         code = str(failure_code or "").strip() or "unknown"
         error_text = str(error or "")[:900]
         evidence = sanitize_ocr_evidence(ocr_text, ocr_regions)

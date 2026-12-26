@@ -815,7 +815,7 @@ class AutoHarvesterTests(unittest.TestCase):
             run.assert_called_once()
             self.assertEqual(
                 run.call_args.args[0],
-                ["adb.exe", "-s", "emulator-5554", "exec-out", "screencap", "-p"],
+                ["adb.exe", "-s", "127.0.0.1:5555", "exec-out", "screencap", "-p"],
             )
 
     def test_device_probe_checks_the_resolved_serial_without_a_connect_guess(self):
@@ -823,7 +823,7 @@ class AutoHarvesterTests(unittest.TestCase):
             harvester = AutoHarvester(Path(folder))
             result = CompletedProcess(
                 ["adb.exe", "devices", "-l"], 0,
-                stdout="List of devices attached\nemulator-5554 device product:test\n",
+                stdout="List of devices attached\n127.0.0.1:5555 device product:test\n",
                 stderr="",
             )
             with patch("app.auto_harvester.run_hidden", return_value=result) as run:

@@ -45,6 +45,7 @@ from .auto_explorer import (
     ARENA_RANK_TABS,
     DAILY_QUEST_MAX_SCROLLS,
     DAILY_QUEST_MILESTONES,
+    DAILY_QUEST_SWIPE_DURATION_MS,
     EVENT_CENTER_NAMES,
     EVENT_CENTER_TABS,
     ROUTINE_BUILDING_ROUTES,
@@ -56,7 +57,10 @@ from .auto_explorer import (
     building_drawer_visible,
     building_go_region,
     daily_quest_go_region,
+    daily_quest_row_seen,
+    daily_quest_swipe,
     daily_quest_tasks_to_run,
+    alliance_help_outcome,
     alliance_hub_proof,
     alliance_tech_already_done,
     alliance_tech_donate_region,
@@ -208,6 +212,12 @@ def _enqueue_one_profile(db,profile,current,ts,fresh_after):
     Raises on corrupt profile data -- the caller isolates the failure
     with a savepoint so one poison profile cannot stall the fleet.
     """
+    # Switch Characters is orchestrator/manual only: the scheduler must
+    # never queue it inside a character's routine set, where it would
+    # change identity before the remaining selected routines finish.
+    # Rotation switches between characters after all routines succeed;
+    # Matrix Run Now creates its task directly, not through here.
+    if profile["routine_key"]=="switch_characters":return None
     last=parse(profile["last_run_at"])
     if last and current<last+timedelta(hours=int(profile["cooldown_hours"])):return None
     active=db.execute("SELECT id FROM automation_tasks WHERE nest_id=? AND routine_key=? AND status IN ('queued','claimed','running') LIMIT 1",
@@ -2820,7 +2830,12 @@ class DirectADBExecutor:
             return inspection
         context = self._resource_guardian_context.get(instance_id) or {}
         routine_key = str(context.get("routine_key") or "")
-        if not self._popup_enabled(instance_id):
+        if not self._popup_enabled(instance_id) and \
+                classify_popup(inspection) != "offer_monetization":
+            # Offer popups always get safe dismissal (visual top-right X
+            # only, never a purchase control): parking them when saved
+            # rules had auto-dismiss off blocked every routine
+            # (2026-12-25). Everything else parks when disabled.
             inspection["popup_interrupter"] = {
                 "parked": True, "disabled": True,
                 "popup_class": classify_popup(inspection),
@@ -3356,7 +3371,6 @@ class DirectADBExecutor:
             "daily_quest": "daily_quest",
             "arena": "arena_hub",
             "in_game_quiz": "katydid_quiz",
-            "alliance_hub": "alliance_hub",
             "alliance_shop": "alliance_shop",
             "event_center_sweep": "event_center",
             "hatch_special_ants": "hatchery",
@@ -3371,6 +3385,7 @@ class DirectADBExecutor:
             "arena": {"nest_hud", "arena_hub", "arena_legion_war", "arena_specialized_duel"},
             "in_game_quiz": {"nest_hud", "katydid_quiz"},
             "alliance_hub": {"nest_hud", "alliance_hub"},
+            "alliance_tasks": {"nest_hud", "alliance_hub"},
             "alliance_shop": {"nest_hud", "alliance_hub", "alliance_shop"},
             "event_center_sweep": {"nest_hud", "event_center"},
             "hatch_special_ants": {"nest_hud", "hatchery"},
@@ -4252,11 +4267,15 @@ class DirectADBExecutor:
         adb_serial: str,
         inspection: dict,
         stop_event: threading.Event | None = None,
+        *,
+        points: tuple[int, int, int, int] | None = None,
+        duration_ms: int = 450,
     ) -> dict | None:
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
         image = inspection["image"]
-        points = safe_content_swipe(image.width, image.height, inspection.get("regions", []))
+        if points is None:
+            points = safe_content_swipe(image.width, image.height, inspection.get("regions", []))
         if points is None:
             return None
         x1, y1, x2, y2 = points
@@ -4265,12 +4284,12 @@ class DirectADBExecutor:
         try:
             result = run_adb_command(
                 adb_path, serial, ["shell", "input", "swipe", str(x1), str(y1),
-                                   str(x2), str(y2), "450"], timeout=8,
+                                   str(x2), str(y2), str(int(duration_ms))], timeout=8,
             )
         except OSError:
             result = run_hidden(
                 [adb_path, "-s", serial, "shell", "input", "swipe",
-                 str(x1), str(y1), str(x2), str(y2), "450"],
+                 str(x1), str(y1), str(x2), str(y2), str(int(duration_ms))],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=8, check=False,
             )
@@ -4752,9 +4771,13 @@ class DirectADBExecutor:
                         "No purchase control was tapped; retry later."
                     ) from exc
                 continue
+            # NEVER Android Back at nest HUD / unknown scene: Back there
+            # raises "Would you like to exit the game?" (Beard of Oz
+            # 2026-12-25; HUD "First Top-up" launcher copy tripped the
+            # diamond-prompt detector on an unknown-scene HUD frame).
+            # Back is allowed only from a proven drawer or quest page.
             if scene == "left_drawer_open" or (
-                    scene in {"nest_overview", "unknown", "quest_menu",
-                              "daily_quest"}
+                    scene in {"quest_menu", "daily_quest"}
                     and has_diamond_purchase_prompt(
                         str(inspection.get("text") or ""))):
                 # Spend surface on an entry scene.  A legitimate Go
@@ -4815,6 +4838,26 @@ class DirectADBExecutor:
                         f"evidences={proof['evidences']}).")
                 return inspection
             quest_region = self._best_region(inspection, ("Quests", "Quest"))
+            if quest_region is None and not str(
+                    inspection.get("text") or "").strip():
+                # Empty OCR on a live HUD frame (2026-12-25 failure
+                # screenshot: Quests label plainly visible, OCR text
+                # empty, scene unknown).  Invalidate the perception
+                # cache and recapture fresh; never tap blind, never Back.
+                for _retry in range(2):
+                    self._invalidate_perception(instance_id)
+                    inspection = self._capture_inspection(
+                        instance_id, adb_path, adb_serial)
+                    inspection = self._clear_daily_quest_blocker(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, stop_event)
+                    if self._daily_quest_page_visible(inspection):
+                        return inspection
+                    quest_region = self._best_region(
+                        inspection, ("Quests", "Quest"))
+                    if quest_region is not None or str(
+                            inspection.get("text") or "").strip():
+                        break
             if quest_region is None:
                 raise RuntimeError(
                     "[daily_quest_entry_not_found] Quests HUD control was "
@@ -4835,6 +4878,68 @@ class DirectADBExecutor:
             "[daily_quest_destination_unverified] Quest menu opened but "
             "the Daily Quest page was not proven (expected Daily Quest "
             f"tab/page; observed {self._daily_quest_observed(inspection)}).")
+
+    def _daily_quest_return_to_hud(
+        self,
+        instance_id: str,
+        adb_path: str,
+        adb_serial: str,
+        inspection: dict,
+        taps: list[dict],
+        stop_event: threading.Event | None = None,
+    ) -> tuple[dict, bool]:
+        """Quest page -> verified Nest HUD, or (frame, False).
+
+        Beard of Oz 2026-12-25: Daily Quest stranded on the Quest
+        page and HUD recovery was unverified -- the exit path hunted
+        an OCR "Back" label, but the in-game back control is an
+        unlabeled arrow, so nothing was tapped.  From a *proven*
+        Daily Quest / quest-menu page one Android Back is the safe
+        exit (manual capture: back arrow -> home, diamonds
+        unchanged); Back is never pressed on the HUD or an unknown
+        screen, where it raises the exit-game prompt.  Blocked
+        surfaces go through the safe blocker dismissal first.
+        """
+        from .routine_isolation import classify_recovery
+        routine_label = CATALOG["daily_quest"][0]
+        for _attempt in range(3):
+            if classify_recovery(inspection)["screen"] == "nest_hud":
+                return inspection, True
+            scene = _inspection_scene(inspection)
+            if scene in self._DAILY_QUEST_BLOCKED_SCENES:
+                try:
+                    inspection = self._clear_daily_quest_blocker(
+                        instance_id, adb_path, adb_serial, inspection,
+                        taps, stop_event)
+                except RuntimeError:
+                    break
+                continue
+            # An OCR-proven Back / Close X control wins when present;
+            # live, the back arrow is unlabeled, so a proven quest
+            # page falls back to one Android Back.  Unknown screens
+            # get zero taps and report unverified.
+            close_region = self._best_region(inspection, ("Back", "Close X"))
+            if close_region is not None:
+                try:
+                    inspection = self._tap_verified_region(
+                        instance_id, routine_label, adb_path, adb_serial,
+                        inspection, close_region, taps, stop_event)
+                except RuntimeError:
+                    break
+                continue
+            if self._daily_quest_page_visible(inspection) or (
+                    scene in {"quest_menu", "daily_quest"}
+                    and self._has_label(
+                        inspection, ("Daily Quest", "Main Quest"))):
+                try:
+                    inspection = self._daily_quest_android_back(
+                        instance_id, adb_path, adb_serial, inspection, taps)
+                except RuntimeError:
+                    break
+                continue
+            break
+        return inspection, (
+            classify_recovery(inspection)["screen"] == "nest_hud")
 
     def _claim_daily_milestones(
         self,
@@ -5013,14 +5118,18 @@ class DirectADBExecutor:
                     "proven (expected Alliance Tech title plus "
                     "Recommended/Donate/contribution evidence; observed "
                     f"{_observed(inspection)}). Donation was not attempted.")
-        # Recommended tab only when no donate control is visible yet
-        # and the daily limit is not already reached (verified no-op:
-        # tapping Recommended on a limit-reached screen is wasted motion).
+        # Recommended tab / HOT node only when no donate control is
+        # visible yet and the daily limit is not already reached
+        # (verified no-op: tapping on a limit-reached screen is
+        # wasted motion). Manual capture: the tech tree's HOT node
+        # opens the detail modal with the paired Donate buttons;
+        # there is no Recommended tab on that screen.
         if alliance_tech_donate_region(inspection.get("regions", [])) is None \
                 and not alliance_tech_already_done(
                     str(inspection.get("text") or ""),
                     inspection.get("regions", [])):
-            recommended = self._best_region(inspection, ("Recommended",))
+            recommended = self._best_region(
+                inspection, ("Recommended", "HOT"))
             if recommended is not None:
                 inspection = self._tap_verified_region(
                     instance_id, routine_label, adb_path, adb_serial,
@@ -5029,8 +5138,8 @@ class DirectADBExecutor:
                 proof = _proof(inspection)
                 if not proof["proven"]:
                     raise RuntimeError(
-                        "[alliance_tech_destination_unverified] Recommended "
-                        "tab left the proven Alliance Tech screen (expected "
+                        "[alliance_tech_destination_unverified] Recommended/HOT "
+                        "tap left the proven Alliance Tech screen (expected "
                         "Alliance Tech screen; observed "
                         f"{_observed(inspection)}).")
         donations = 0
@@ -5151,6 +5260,7 @@ class DirectADBExecutor:
         alliance_tech_donations = 0
         alliance_tech_already_done = False
         scroll_exhausted = False
+        seen_tasks: set[str] = set()
         pending = list(daily_quest_tasks_to_run(options))
         inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
         inspection = self._ensure_daily_quest_page(
@@ -5169,6 +5279,12 @@ class DirectADBExecutor:
                 instance_id, adb_path, adb_serial, inspection, taps, stop_event,
             )
             last_page_proof = self._daily_quest_page_proof(inspection)
+            for quest_task in pending:
+                if daily_quest_row_seen(
+                        inspection["image"].width,
+                        inspection["image"].height,
+                        inspection.get("regions", []), quest_task):
+                    seen_tasks.add(quest_task["key"])
             if options.get("claim_milestone_chests", True) is True:
                 inspection = self._claim_daily_milestones(
                     instance_id, adb_path, adb_serial, inspection,
@@ -5303,9 +5419,20 @@ class DirectADBExecutor:
                 taps, claimed_milestones, stop_event,
             )
             last_page_proof = self._daily_quest_page_proof(inspection)
+            # Slow <=2-row step: the generic ~4-row/450ms swipe both
+            # skipped rows and, fast, did not scroll this list at all
+            # (manual capture 2026-12-25).
+            swipe_points = daily_quest_swipe(
+                inspection["image"].width, inspection["image"].height,
+                inspection.get("regions", []))
+            if swipe_points is None:
+                scroll_exhausted = True
+                break
             scrolled = self._safe_swipe_page(
                 instance_id, routine_label, adb_path, adb_serial,
                 inspection, stop_event,
+                points=swipe_points,
+                duration_ms=DAILY_QUEST_SWIPE_DURATION_MS,
             )
             if scrolled is None:
                 scroll_exhausted = True
@@ -5332,33 +5459,21 @@ class DirectADBExecutor:
             and last_page_proof.get("completed_evidence"))
         if already_done:
             outcome_evidence = ["completed_page_verified"]
-        # Exit the quest menu cleanly: leaving the bot in a submenu makes
-        # the next routine's preflight traceback (and fail) instead of run.
-        # Strict nest return: the left drawer is not the nest HUD.
-        returned_to_nest = _inspection_scene(inspection) == "nest_overview"
-        for _exit_attempt in range(3):
-            if returned_to_nest:
-                break
-            try:
-                if _inspection_scene(inspection) in (
-                        self._DAILY_QUEST_BLOCKED_SCENES):
-                    inspection = self._clear_daily_quest_blocker(
-                        instance_id, adb_path, adb_serial, inspection,
-                        taps, stop_event)
-                else:
-                    inspection = self._return_via_ocr(
-                        instance_id, routine_label, adb_path, adb_serial,
-                        inspection, taps, stop_event,
-                    )
-            except RuntimeError:
-                break
-            returned_to_nest = _inspection_scene(inspection) == "nest_overview"
+        # Exit the quest menu cleanly -- even when the outcome is
+        # about to fail -- so the next routine never inherits the
+        # stranded Quest page (Beard of Oz 2026-12-25).  Proven-page
+        # Android Back, never Back on HUD/unknown; strict verified
+        # Nest HUD, the left drawer is not the nest HUD.
+        inspection, returned_to_nest = self._daily_quest_return_to_hud(
+            instance_id, adb_path, adb_serial, inspection, taps, stop_event)
         if not outcome_evidence:
             raise RuntimeError(
                 "[daily_quest_outcome_unverified] Daily Quest destination "
                 "was proven but no outcome was: no Go target visited, no "
                 "milestone/shop claim, and no completed-page evidence "
-                f"after scrolling (skipped={skipped}; destination "
+                f"after scrolling (skipped={skipped}; "
+                f"seen_rows={sorted(seen_tasks)}; "
+                f"returned_to_nest={returned_to_nest}; destination "
                 f"evidences={destination_proof['evidences']}; observed "
                 f"{self._daily_quest_observed(inspection)}). "
                 "This is not counted as already done.")
@@ -5388,6 +5503,7 @@ class DirectADBExecutor:
             "outcome_evidence": outcome_evidence,
             "visited_tasks": visited,
             "skipped_tasks": skipped,
+            "seen_tasks": sorted(seen_tasks),
             "milestones_claimed": claimed_milestones,
             "shop_items_claimed": shop_items_claimed,
             "alliance_tech_donations": alliance_tech_donations,
@@ -6268,70 +6384,403 @@ class DirectADBExecutor:
             "taps": taps,
         }
 
+    def _alliance_android_back(self, instance_id, routine, adb_path,
+                               adb_serial, taps, stop_event=None):
+        """One Android Back from a proven Alliance screen; capture fresh.
+
+        Alliance sub-screens show a top-left arrow with no OCR Back
+        label, so _tap_back_once cannot leave them. Back is issued
+        only by callers that have proven the current Alliance surface
+        (hub/help/gift/tech) -- never on the nest HUD (exit prompt)
+        or an unknown screen.
+        """
+        if stop_event is not None and stop_event.is_set():
+            raise RuntimeError(f"{routine} stopped by operator.")
+        from .adb_transport import run_adb_command
+        serial = (str(adb_serial).strip()
+                  if isinstance(adb_serial, str)
+                  else f"127.0.0.1:{int(adb_serial)}")
+        outcome = run_adb_command(
+            adb_path, serial, ["shell", "input", "keyevent", "4"],
+            timeout=8)
+        if getattr(outcome, "returncode", 1):
+            raise RuntimeError(
+                f"[alliance_back_failed] Android Back failed leaving "
+                f"the proven Alliance screen during {routine}.")
+        taps.append({"label": "Android Back", "alliance_recovery": True})
+        return self._capture_inspection(instance_id, adb_path, adb_serial)
+
+    def _alliance_enter_hub(self, instance_id, routine, routine_key,
+                            adb_path, adb_serial, taps, stop_event=None):
+        """Enter the Alliance hub with destination proof, or raise named.
+
+        Oz 0/4 (2026-12-25): Alliance tap expected alliance, observed
+        nest_overview, isolation recovered the HUD and the routine
+        failed without retry; the hub also read as Member Log because
+        "Member Log" is a hub tile. Contract: hub proof (>=2 tile
+        phrases) on a current frame; a missed Alliance tap still on
+        the proven HUD retries once; a proven Member Log screen
+        recovers to the HUD and retries once; anything else is a
+        named [alliance_hub_entry_unverified] with zero spend taps.
+        """
+        from .routine_isolation import classify_recovery
+
+        def _hub(frame):
+            return alliance_hub_proof(
+                str(frame.get("text") or ""), frame.get("regions", []))
+
+        def _observed(frame):
+            labels = [str(item.get("label") or "")
+                      for item in frame.get("regions", [])
+                      if isinstance(item, dict) and item.get("label")]
+            return (f"scene={_inspection_scene(frame)}; OCR: "
+                    + ", ".join(labels[:12]))
+
+        alliance_taps = 0
+        member_log_landings = 0
+        inspection = self._capture_inspection(
+            instance_id, adb_path, adb_serial)
+        while True:
+            if _hub(inspection)["proven"]:
+                return inspection
+            if classify_recovery(inspection)["screen"] == \
+                    "alliance_member_login":
+                member_log_landings += 1
+                if member_log_landings > 1:
+                    raise RuntimeError(
+                        "[alliance_member_log_unrecovered] Alliance "
+                        "entry landed on the Member Log screen twice; "
+                        "hub work was not attempted and no spend "
+                        f"control was touched (observed "
+                        f"{_observed(inspection)}).")
+                self._routine_isolation_recover(
+                    instance_id, adb_path, adb_serial, routine_key,
+                    phase="member_log_entry", stop_event=stop_event)
+                inspection = self._capture_inspection(
+                    instance_id, adb_path, adb_serial)
+                continue
+            if alliance_taps >= 2:
+                raise RuntimeError(
+                    "[alliance_hub_entry_unverified] Alliance entry "
+                    "did not prove the Alliance hub after "
+                    f"{alliance_taps} bottom-nav tap(s) (expected hub "
+                    "tiles Alliance Tech / Gift Level / Alliance "
+                    f"Help; observed {_observed(inspection)}). No "
+                    "spend control was touched.")
+            # Bottom-nav Alliance only: exact label in the bottom band
+            # when OCR located it there; otherwise the shared
+            # navigation sequence (bottom-nav interpolation from
+            # neighbouring anchors, transition-verified).
+            image = inspection.get("image")
+            nav = None
+            if image is not None and getattr(image, "height", 0):
+                bottom = [
+                    region for region in inspection.get("regions", [])
+                    if isinstance(region, dict)
+                    and str(region.get("label") or "") == "Alliance"
+                    and (float(region.get("top") or 0)
+                         + float(region.get("height") or 0) / 2)
+                    >= 0.85 * image.height]
+                if bottom:
+                    nav = max(bottom, key=lambda region: float(
+                        region.get("confidence") or 0))
+            alliance_taps += 1
+            try:
+                if nav is not None:
+                    inspection = self._tap_verified_region(
+                        instance_id, routine, adb_path, adb_serial,
+                        inspection, nav, taps, stop_event,
+                        require_transition=False)
+                else:
+                    inspection = self._navigate_sequence(
+                        instance_id, routine, adb_path, adb_serial,
+                        inspection, ("Alliance",), taps, stop_event)
+            except RuntimeError:
+                # Expected-alliance / observed-nest_overview is a
+                # missed tap or a classifier miss, not a dead end:
+                # re-prove from a fresh frame and let the loop retry
+                # once from the HUD or proceed on hub proof.
+                inspection = self._capture_inspection(
+                    instance_id, adb_path, adb_serial)
+                if _hub(inspection)["proven"]:
+                    return inspection
+                if classify_recovery(inspection)["screen"] not in {
+                        "nest_hud", "alliance_member_login"}:
+                    raise RuntimeError(
+                        "[alliance_hub_entry_unverified] Alliance "
+                        "tap landed on an unproven screen (expected "
+                        "Alliance hub tiles; observed "
+                        f"{_observed(inspection)}). No further tap "
+                        "was issued.")
+
+    def _alliance_help_once(self, instance_id, routine, adb_path,
+                            adb_serial, inspection, taps,
+                            stop_event=None):
+        """Alliance Help -> Speed Help -> Help All, exactly once.
+
+        Outcome proof is "successfully provided help" or "no pending
+        help requests" on a current frame. Help All stays gold after
+        helping; it is tapped at most once and never when nothing is
+        pending. Returns (hub_inspection, outcome_dict).
+        """
+        help_region = self._best_region(inspection, ("Alliance Help",))
+        if help_region is None:
+            raise RuntimeError(
+                "[alliance_help_entry_not_found] Alliance hub is "
+                "proven but the Alliance Help control was not "
+                "OCR-confirmed; no blind tap was issued.")
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, help_region, taps, stop_event,
+            require_transition=False)
+        outcome = alliance_help_outcome(
+            str(inspection.get("text") or ""),
+            inspection.get("regions", []))
+        help_all = self._best_region(inspection, ("Help All",))
+        if help_all is None and not outcome["nothing_pending"]:
+            speed = self._best_region(
+                inspection, ("Speed Help", "Speed ↑ Help"))
+            if speed is not None:
+                inspection = self._tap_verified_region(
+                    instance_id, routine, adb_path, adb_serial,
+                    inspection, speed, taps, stop_event,
+                    require_transition=False)
+                outcome = alliance_help_outcome(
+                    str(inspection.get("text") or ""),
+                    inspection.get("regions", []))
+                help_all = self._best_region(inspection, ("Help All",))
+        helped = False
+        if help_all is not None and not outcome["nothing_pending"]:
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, help_all, taps, stop_event,
+                require_transition=False)
+            helped = True
+            outcome = alliance_help_outcome(
+                str(inspection.get("text") or ""),
+                inspection.get("regions", []))
+            if not outcome["proven"]:
+                fresh = self._capture_inspection(
+                    instance_id, adb_path, adb_serial)
+                fresh_outcome = alliance_help_outcome(
+                    str(fresh.get("text") or ""),
+                    fresh.get("regions", []))
+                if fresh_outcome["proven"]:
+                    inspection, outcome = fresh, fresh_outcome
+        if not outcome["proven"]:
+            raise RuntimeError(
+                "[alliance_help_unverified] Alliance Help was opened"
+                + (" and Help All tapped once" if helped else "")
+                + " but no help outcome evidence appeared (expected "
+                "'successfully provided help' or 'no pending help "
+                "requests'). Help All was not repeated.")
+        # Back to the hub (arrow has no OCR label): proven help
+        # surface only, at most two Backs, hub proof required.
+        for _ in range(2):
+            if alliance_hub_proof(
+                    str(inspection.get("text") or ""),
+                    inspection.get("regions", []))["proven"]:
+                break
+            inspection = self._alliance_android_back(
+                instance_id, routine, adb_path, adb_serial, taps,
+                stop_event)
+        if not alliance_hub_proof(
+                str(inspection.get("text") or ""),
+                inspection.get("regions", []))["proven"]:
+            raise RuntimeError(
+                "[alliance_help_exit_unverified] Help outcome was "
+                "proven but the return to the Alliance hub was not; "
+                "routine isolation will recover the nest HUD.")
+        return inspection, {
+            "help_all_sent": helped,
+            "nothing_pending": bool(outcome["nothing_pending"]
+                                    and not helped),
+            "evidences": outcome["evidences"],
+        }
+
+    def _alliance_gift_claim(self, instance_id, routine, adb_path,
+                             adb_serial, inspection, taps, options,
+                             stop_event=None):
+        """Gift Level claim: badge evidence -> Claim All, never Delete.
+
+        The tile reads "Gift Level: N" (exact-label match missed it)
+        and its badge sits at the tile's top-right, far from the
+        label box the old red-dot check sampled. Badge evidence is a
+        red badge or a numeric badge in the tile row; Claim All is
+        the exact gold control, Delete All is never tapped.
+        Returns (hub_inspection, claims, checked).
+        """
+        gift_region = None
+        for region in inspection.get("regions", []):
+            if isinstance(region, dict) and str(
+                    region.get("label") or "").casefold().startswith(
+                        "gift level"):
+                gift_region = region
+                break
+        if gift_region is None:
+            return inspection, 0, False
+        if options.get("claim_gift_level_red_dot_only", True):
+            image = inspection.get("image")
+            badge = bool(image is not None and has_red_notification_badge(
+                image, gift_region))
+            if not badge:
+                gift_cy = (float(gift_region.get("top") or 0)
+                           + float(gift_region.get("height") or 0) / 2)
+                gift_right = (float(gift_region.get("left") or 0)
+                              + float(gift_region.get("width") or 0))
+                for region in inspection.get("regions", []):
+                    if not isinstance(region, dict):
+                        continue
+                    label = str(region.get("label") or "").strip()
+                    if not label.isdigit():
+                        continue
+                    cy = (float(region.get("top") or 0)
+                          + float(region.get("height") or 0) / 2)
+                    if (abs(cy - gift_cy) <= 90
+                            and float(region.get("left") or 0)
+                            >= gift_right - 40):
+                        badge = True
+                        break
+            if not badge:
+                return inspection, 0, False
+        inspection = self._tap_verified_region(
+            instance_id, routine, adb_path, adb_serial,
+            inspection, gift_region, taps, stop_event,
+            require_transition=False)
+        # Exact "Claim All" only: adding "Claim" would arm
+        # _best_region's universal gold-button fallback, which could
+        # land on Delete All beside it. No OCR Claim All = no tap.
+        claim = self._best_region(inspection, ("Claim All",))
+        claims = 0
+        if claim is not None and str(
+                claim.get("label") or "").casefold() != "delete all":
+            inspection = self._tap_verified_region(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, claim, taps, stop_event,
+                require_transition=False)
+            claims = 1
+        for _ in range(2):
+            if alliance_hub_proof(
+                    str(inspection.get("text") or ""),
+                    inspection.get("regions", []))["proven"]:
+                break
+            inspection = self._alliance_android_back(
+                instance_id, routine, adb_path, adb_serial, taps,
+                stop_event)
+        if not alliance_hub_proof(
+                str(inspection.get("text") or ""),
+                inspection.get("regions", []))["proven"]:
+            raise RuntimeError(
+                "[alliance_gift_exit_unverified] Gift Level was "
+                "checked but the return to the Alliance hub was not "
+                "proven; routine isolation will recover the HUD.")
+        return inspection, claims, True
+
     def _execute_alliance_hub(
         self, task: dict, instance: dict, options: dict, stop_event,
         adb_path: str, adb_serial: str,
     ) -> dict:
+        """Alliance Hub and Alliance Tasks, dedicated proof executor.
+
+        Alliance Hub: hub entry proof -> Gift Level Claim All (badge
+        only) -> Alliance Help / Help All once -> verified HUD exit.
+        Alliance Tasks: hub entry proof -> Help All once -> Alliance
+        Tech resource donations (HOT node, gold right Donate only,
+        attempts-proven per tap) -> verified HUD exit. Tasks used to
+        run the generic OODA loop, which repeated the still-gold
+        Help All tap to the 12-step limit (125.7s, no proof) and
+        never donated; the hub branch for it was dead code.
+        """
         instance_id = str(instance["id"])
-        routine = CATALOG["alliance_hub"][0]
+        routine_key = str(task.get("routine_key") or "alliance_hub")
+        if routine_key not in {"alliance_hub", "alliance_tasks"}:
+            routine_key = "alliance_hub"
+        routine = CATALOG[routine_key][0]
         taps: list[dict] = []
-        inspection = self._capture_inspection(instance_id, adb_path, adb_serial)
-        if not any(self._has_label(inspection, (label,)) for label in ALLIANCE_HUB_TARGETS):
-            inspection = self._navigate_sequence(
-                instance_id, routine, adb_path, adb_serial,
-                inspection, ("Alliance",), taps, stop_event,
-            )
+        inspection = self._alliance_enter_hub(
+            instance_id, routine, routine_key, adb_path, adb_serial,
+            taps, stop_event)
         gift_claims = 0
-        gift_region = self._best_region(inspection, ("Gift Level",))
-        if gift_region is not None and options.get("claim_gift_level_red_dot_only", True):
-            if has_red_notification_badge(inspection["image"], gift_region):
-                inspection = self._tap_verified_region(
+        gift_checked = False
+        donations = 0
+        donation_already_done = False
+        if routine_key == "alliance_hub":
+            inspection, gift_claims, gift_checked = \
+                self._alliance_gift_claim(
                     instance_id, routine, adb_path, adb_serial,
-                    inspection, gift_region, taps, stop_event,
-                )
-                claim = self._best_region(inspection, ("Claim",))
-                if claim is not None:
-                    inspection = self._tap_verified_region(
-                        instance_id, routine, adb_path, adb_serial,
-                        inspection, claim, taps, stop_event,
-                    )
-                    gift_claims += 1
-                inspection = self._tap_back_once(
-                    instance_id, routine, adb_path, adb_serial,
-                    inspection, taps, stop_event,
-                ) or inspection
-        help_region = self._best_region(inspection, ("Alliance Help",))
-        helped = False
-        if help_region is not None and options.get("help_all_allies", True):
-            inspection = self._tap_verified_region(
+                    inspection, taps, options, stop_event)
+        help_result = {"help_all_sent": False,
+                       "nothing_pending": False, "evidences": []}
+        if options.get("help_all_allies", True) or \
+                routine_key == "alliance_tasks":
+            inspection, help_result = self._alliance_help_once(
                 instance_id, routine, adb_path, adb_serial,
-                inspection, help_region, taps, stop_event,
-            )
-            help_all = self._best_region(inspection, ("Help All", "Help"))
-            helped = True
-            if help_all is not None:
-                inspection = self._tap_verified_region(
-                    instance_id, routine, adb_path, adb_serial,
-                    inspection, help_all, taps, stop_event,
-                )
-        # Close only OCR-confirmed Back/Close controls, then require a verified nest HUD.
-        for _ in range(3):
-            if _is_nest_hud_scene(_inspection_scene(inspection)):
-                break
-            inspection = self._tap_back_once(
-                instance_id, routine, adb_path, adb_serial, inspection, taps, stop_event,
-            ) or inspection
+                inspection, taps, stop_event)
+        if routine_key == "alliance_tasks":
+            try:
+                max_donations = int(options.get(
+                    "max_donations", options.get("donation_cap", 20)))
+            except (TypeError, ValueError):
+                max_donations = 20
+            max_donations = max(1, min(20, max_donations))
+            inspection, tech = self._complete_alliance_tech_donation(
+                instance_id, routine, adb_path, adb_serial,
+                inspection, taps, stop_event,
+                max_donations=max_donations)
+            donations = int(tech.get("donations") or 0)
+            donation_already_done = bool(tech.get("already_done"))
+            if not donations and not donation_already_done:
+                raise RuntimeError(
+                    "[alliance_tasks_donation_unverified] Alliance "
+                    "Tasks proved help but no Alliance Tech donation "
+                    "or verified already-done state; not reporting "
+                    "success without outcome evidence.")
+            # Detail modal -> tech tree -> hub: Back only from the
+            # proven tech surface, hub/HUD proof required after.
+            for _ in range(3):
+                if alliance_hub_proof(
+                        str(inspection.get("text") or ""),
+                        inspection.get("regions", []))["proven"] or \
+                        _is_nest_hud_scene(_inspection_scene(inspection)):
+                    break
+                inspection = self._alliance_android_back(
+                    instance_id, routine, adb_path, adb_serial, taps,
+                    stop_event)
+        # Exit: isolation Backs only from a proven screen and verifies
+        # the HUD (hub arrow has no OCR Back label), or raises named.
         if not _is_nest_hud_scene(_inspection_scene(inspection)):
-            raise RuntimeError("Alliance Help completed, but the return to the main nest HUD was not verified.")
+            self._routine_isolation_recover(
+                instance_id, adb_path, adb_serial, routine_key,
+                phase="alliance_exit", stop_event=stop_event)
+            inspection = self._capture_inspection(
+                instance_id, adb_path, adb_serial)
+        if not _is_nest_hud_scene(_inspection_scene(inspection)):
+            # OCR-only HUD proof (fast frames carry no v4 scene).
+            from .routine_isolation import classify_recovery
+            if classify_recovery(inspection)["screen"] != "nest_hud":
+                raise RuntimeError(
+                    f"[alliance_exit_unverified] {routine} work was "
+                    "proven but the return to the main nest HUD was "
+                    "not verified.")
         record_execution_log(
             instance_id, routine, "SUCCESS",
-            f"Alliance hub pass: {gift_claims} red-dot Gift Level claim(s); help all allies {'sent' if helped else 'not available'}. Returned to the nest HUD.",
-        )
+            f"{routine} pass: gift claims {gift_claims} "
+            f"(checked={gift_checked}); help all "
+            f"{'sent' if help_result['help_all_sent'] else 'nothing pending'}; "
+            f"tech donations {donations}"
+            + (" (already done)" if donation_already_done else "")
+            + ". Returned to the nest HUD.")
         return {
-            "executor": "windows_adb_alliance_hub",
+            "executor": f"windows_adb_{routine_key}",
             "verified": True,
+            "success": True,
             "gift_level_claims": gift_claims,
-            "help_all_sent": helped,
+            "gift_checked": gift_checked,
+            "help_all_sent": help_result["help_all_sent"],
+            "help_nothing_pending": help_result["nothing_pending"],
+            "help_evidences": help_result["evidences"],
+            "tech_donations": donations,
+            "donation_already_done": donation_already_done,
             "tap_count": len(taps),
             "taps": taps,
         }
@@ -9027,11 +9476,17 @@ class DirectADBExecutor:
 
     def _execute_scan_characters(self, instance_id: str, adb_path: str, adb_serial: str,
                                  stop_event: threading.Event | None = None) -> dict:
-        """Discover the Manage Characters roster, persist it, and return to the nest HUD."""
+        """Log the roster + active main account; never switch characters.
+
+        Discover the Manage Characters roster, persist it, and return to
+        the nest HUD.  No character card is tapped and no Switch dialog
+        is confirmed here: switching happens only between characters,
+        after all selected routines succeed on the current character.
+        """
         if stop_event is not None and stop_event.is_set():
             return {"success": False, "executor": "character_switcher",
                     "reason": "Stopped by operator.", "characters": []}
-        from .character_switcher import CharacterSwitcher, character_key
+        from .character_switcher import CharacterSwitcher, character_key, summarize_scan_roster
         discovered = CharacterSwitcher().scan_all(instance_id, adb_path, str(adb_serial))
         # The active nest HUD is a secondary Queen-level source when roster OCR
         # identifies a character card but misses its Queen Level line.
@@ -9052,6 +9507,9 @@ class DirectADBExecutor:
             return {"success": False, "executor": "character_switcher",
                     "reason": "Stopped by operator after roster discovery; results were not persisted.",
                     "characters": []}
+        # Fail closed before persisting: exactly one active main account
+        # with exact identities, or the previous roster stays untouched.
+        summary = summarize_scan_roster(discovered)
         scanned_at = datetime.now(timezone.utc).isoformat()
         saved = []
         with connect() as db:
@@ -9095,13 +9553,22 @@ class DirectADBExecutor:
                 })
             db.execute("UPDATE android_instances SET characters_scanned_at=?,updated_at=? WHERE id=?",
                        (scanned_at, scanned_at, instance_id))
+        roster_labels = "; ".join(
+            f"{name} ({state})" for state, name in summary["roster"])
         record_execution_log(
             instance_id, "Scan Characters", "SUCCESS",
-            f"Scanned and saved {len(saved)} character(s); CharacterSwitcher returned to nest HUD.",
+            "[scan_characters_main_account] Main emulator account is "
+            f"{summary['main_account'][1]} ({summary['main_account'][0]}); "
+            f"roster: {roster_labels}. Scan saved {len(saved)} "
+            "character(s) and returned to nest HUD without switching "
+            "characters or closing the emulator.",
         )
         return {
             "success": True, "executor": "character_switcher", "verified": True,
             "characters_scanned": len(saved), "characters": saved,
+            "main_account": summary["main_account"],
+            "roster": summary["roster"],
+            "switched": False, "emulator_closed": False,
             "scanned_at": scanned_at, "returned_to_nest": True, "diamond_spend": 0,
         }
 
@@ -9486,8 +9953,83 @@ class DirectADBExecutor:
         _unregister_deadline()
         return result
 
+    def _routine_isolation_recover(self, instance_id: str, adb_path: str,
+                                   adb_serial: str, routine_key: str,
+                                   phase: str, stop_event=None) -> dict:
+        """Recover to the verified Nest HUD around a routine (Beard).
+
+        Alliance member-login cascade 2026-12-25: one routine stranded
+        on the member-login screen and every following routine started
+        there and failed.  Isolation runs before the routine body (HUD
+        proven or named failure, zero routine taps) and after it --
+        success, reported failure, or exception -- so the next routine
+        never inherits a stranded screen.  Raw fast captures only: the
+        popup interrupter must not Back an unknown screen on our behalf;
+        app.routine_isolation decides the one safe action per frame
+        (exact Cancel on exit/confirm prompts, Back only from a proven
+        modal/drawer/known screen, never Back on HUD/unknown).
+        """
+        from .routine_isolation import (
+            RoutineIsolationError, recover_to_nest_hud,
+        )
+
+        def capture():
+            return self._remember_inspection(
+                instance_id,
+                self._capture_fast_inspection_raw(
+                    instance_id, adb_path, adb_serial))
+
+        def tap_control(region, label):
+            x = int(float(region.get("left") or 0)
+                    + float(region.get("width") or 0) / 2)
+            y = int(float(region.get("top") or 0)
+                    + float(region.get("height") or 0) / 2)
+            self._tap(adb_path, adb_serial, x, y)
+            self._invalidate_perception(instance_id)
+
+        def press_back():
+            from .adb_transport import run_adb_command
+            serial = (str(adb_serial).strip()
+                      if isinstance(adb_serial, str)
+                      else f"127.0.0.1:{int(adb_serial)}")
+            result = run_adb_command(
+                adb_path, serial,
+                ["shell", "input", "keyevent", "4"], timeout=8)
+            if getattr(result, "returncode", 1):
+                raise RuntimeError(
+                    "Android Back keyevent failed during routine "
+                    "isolation recovery.")
+            self._invalidate_perception(instance_id)
+
+        try:
+            verdict = recover_to_nest_hud(
+                capture, tap_control, press_back,
+                sleep=getattr(self, "_sleep", time.sleep),
+                should_stop=lambda: bool(
+                    stop_event is not None and stop_event.is_set()),
+            )
+        except RoutineIsolationError:
+            raise
+        except Exception as exc:
+            raise RoutineIsolationError(
+                "routine_isolation_capture_failed", "unknown",
+                f"isolation capture/action failed: {exc}") from exc
+        if verdict.get("actions"):
+            record_execution_log(
+                instance_id, CATALOG.get(routine_key, (routine_key,))[0],
+                "INFO",
+                f"Routine isolation ({phase}) recovered to verified "
+                f"Nest HUD via {verdict['actions']}.")
+        return verdict
+
     def _execute_inner(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
-        """Run every live routine through the shared guarded state-machine lifecycle."""
+        """Run every live routine through the shared guarded state-machine lifecycle.
+
+        Routine isolation wraps the body: verified Nest HUD before the
+        routine starts, recovered verified Nest HUD after it ends --
+        however it ends -- so a stranded screen (alliance member-login,
+        2026-12-25) can never throw off the next routine.
+        """
         instance_id = str(instance["id"])
         routine_key = str(task["routine_key"])
         self._reset_popup_budget(instance_id)
@@ -9497,6 +10039,64 @@ class DirectADBExecutor:
         except PermissionError as entitlement_error:
             raise RuntimeError(str(entitlement_error)) from entitlement_error
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
+        # Isolation preflight: every routine -- flyer routines included,
+        # they previously had no HUD check at all -- starts only from a
+        # verified Nest HUD.  A stranded member-login/modal/drawer
+        # screen is recovered first; an unknown screen parks named with
+        # zero routine taps instead of throwing the routine off.
+        self._routine_isolation_recover(
+            instance_id, adb_path, adb_serial, routine_key,
+            phase="before_routine", stop_event=stop_event)
+        try:
+            result = self._execute_inner_body(
+                task, instance, options, stop_event, rules,
+                adb_path, adb_serial)
+        except Exception:
+            # Never leave a stranded screen for the next routine, and
+            # never mask the routine's own failure with recovery's.
+            try:
+                self._routine_isolation_recover(
+                    instance_id, adb_path, adb_serial, routine_key,
+                    phase="after_failure", stop_event=stop_event)
+            except Exception as isolation_error:
+                record_execution_log(
+                    instance_id,
+                    CATALOG.get(routine_key, (routine_key,))[0], "WARN",
+                    "Routine isolation after failure could not verify "
+                    f"the Nest HUD: {isolation_error} The next routine "
+                    "will re-run isolation before any tap.")
+            raise
+        try:
+            verdict = self._routine_isolation_recover(
+                instance_id, adb_path, adb_serial, routine_key,
+                phase="after_routine", stop_event=stop_event)
+        except Exception as isolation_error:
+            code = getattr(isolation_error, "code",
+                           "routine_isolation_capture_failed")
+            isolation = {"recovered": False, "code": code,
+                         "screen": getattr(isolation_error, "screen",
+                                           "unknown")}
+            if isinstance(result, dict) and result.get("success") is False:
+                return {**result, "routine_isolation": isolation}
+            # A routine that strands the screen has not cleanly
+            # succeeded, however its own outcome read.
+            return {
+                **(result if isinstance(result, dict) else {}),
+                "success": False,
+                "reason": (
+                    f"[{code}] Routine finished but the Nest HUD could "
+                    "not be verified afterwards, so the next routine "
+                    f"would inherit a stranded screen: {isolation_error}"),
+                "routine_isolation": isolation,
+            }
+        if isinstance(result, dict):
+            return {**result, "routine_isolation": verdict}
+        return result
+
+    def _execute_inner_body(self, task: dict, instance: dict, options: dict,
+                            stop_event, rules, adb_path, adb_serial) -> dict:
+        instance_id = str(instance["id"])
+        routine_key = str(task["routine_key"])
         if routine_key == "deep_tally_scan":
             # On-demand ledger action: bypass profile-only orchestration and generic preflight.
             return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
@@ -9617,13 +10217,15 @@ class DirectADBExecutor:
             task, instance, adb_path, adb_serial, stop_event,
         )
         if recorded_result is not None and routine_key not in {
-                "scan_characters", "switch_characters"}:
+                "scan_characters", "switch_characters",
+                "alliance_hub", "alliance_tasks"}:
             record_execution_log(instance_id, CATALOG[routine_key][0],
                 "SUCCESS" if recorded_result.get("success") else "WARN",
                 "Saved visual recording: " + str(recorded_result.get("reason") or
                 f"{recorded_result.get('completed_steps', 0)} verified steps completed.")[:260])
             return recorded_result
-        if recorded_result is not None and not recorded_result.get("success"):
+        if recorded_result is not None and not recorded_result.get("success") \
+                and routine_key not in {"alliance_hub", "alliance_tasks"}:
             record_execution_log(instance_id, CATALOG[routine_key][0], "WARN",
                 "Saved Scan Characters recording stopped safely: " + str(recorded_result.get("reason") or "recording failed")[:240])
             return recorded_result
@@ -9636,8 +10238,12 @@ class DirectADBExecutor:
                 instance_id, adb_path, adb_serial, options, stop_event)
         if routine_key == "deep_tally_scan":
             return self._execute_deep_tally_scan(instance_id, adb_path, adb_serial, stop_event)
-        if routine_key in {"base_rewards", "quest_rewards", "rank_rewards", "alliance_tasks"}:
+        if routine_key in {"base_rewards", "quest_rewards", "rank_rewards"}:
             return self._execute_ooda_goal(instance_id, routine_key, adb_path, adb_serial, stop_event)
+        if routine_key in {"alliance_hub", "alliance_tasks"}:
+            # Dedicated proof executor directly: no OODA repeat taps,
+            # no talent/gear prep portrait taps, no recording replay.
+            return self._execute_alliance_hub(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key in {"train_ants", "building_upgrading", "snail", "peanut", "daisy"}:
             # These go straight to their building; Commander talent/gear
             # prep taps the top-left portrait and loops Commander Info
@@ -9702,8 +10308,6 @@ class DirectADBExecutor:
             return self._execute_arena(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "in_game_quiz":
             return self._execute_katydid_quiz(task, instance, options, stop_event, adb_path, adb_serial)
-        if routine_key in {"alliance_hub", "alliance_tasks"}:
-            return self._execute_alliance_hub(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "alliance_shop":
             return self._execute_alliance_shop(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "event_center_sweep":

@@ -22,7 +22,8 @@ orbit bar. No legacy branding, no internal version stamps in the UI.
   them with proof.
 - What's New surface: a per-universe tabbed panel at the top of the
   existing What's New modal on the desktop page, and its own dialog on
-  the MultiPlayer page (Quick actions → Open What's New), defaulting to
+  the MultiPlayer page (Quick actions → What's New, its single entry;
+  MonkeyBot's single entry is the top-bar What's New pill), defaulting to
   Monkey Emulator there.
 - The companion pet stays off by default and shield protection is never
   gated; this change touches neither.

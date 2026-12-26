@@ -83,7 +83,19 @@ _ANNOUNCEMENT_MARKERS = (
 )
 _CONFIRM_MARKERS = (
     "are you sure", "confirm", "do you want to", "proceed?",
+    # Exit-game prompt (Beard of Oz 2026-12-25): Android Back at the nest
+    # HUD raises "Would you like to exit the game?" Cancel/OK.  It is a
+    # confirm dialog: exact Cancel only, OK is forbidden, never Back again.
+    "exit the game", "quit the game", "would you like to exit",
+    "do you want to exit", "leave the game",
 )
+_EXIT_MARKERS = ("exit the game", "quit the game", "would you like to exit",
+                 "do you want to exit", "leave the game")
+# Nest HUD bottom-bar anchors.  Their presence proves a non-modal HUD even
+# when offer copy (First Top-up / 1st Top-up Rebate launcher badges) is on
+# screen; such a frame is never a popup and must never receive Android
+# Back, which raises the exit-game prompt.
+_HUD_ANCHORS = ("quests", "bag", "mail", "alliance", "more")
 _MODAL_SCENES = {"modal_dialog", "monetization_overlay", "reconnect_or_loading",
                  "reward_popup", "popup", "popup_dialog", "modal_open",
                  "system_dialog"}
@@ -189,6 +201,18 @@ def inspection_fingerprint(inspection: dict) -> str:
     ).hexdigest()
 
 
+def is_exit_game_prompt(inspection: dict) -> bool:
+    """True for "Would you like to exit the game?" style prompts.
+
+    Hard rule (Beard, 2026-12-25): such a prompt is ALWAYS dismissed
+    with exact Cancel -- never OK, never Android Back, never a labeled
+    Back/Exit control.  If Cancel is not OCR-located, park fail-closed.
+    """
+    if not isinstance(inspection, dict):
+        return False
+    return any(m in _text(inspection) for m in _EXIT_MARKERS)
+
+
 def classify_popup(inspection: dict) -> str:
     """Classify a frame into a popup class, or NONE.
 
@@ -203,6 +227,13 @@ def classify_popup(inspection: dict) -> str:
     scene = _scene(inspection)
     text = _text(inspection)
     modal = scene in _MODAL_SCENES
+    if any(m in text for m in _EXIT_MARKERS):
+        return CONFIRM
+    hud_anchors = sum(1 for a in _HUD_ANCHORS
+                      if re.search(rf"\b{a}\b", text))
+    if hud_anchors >= 3 and scene in {"unknown", "nest_overview",
+                                      "nest_hud", "left_drawer_open"}:
+        return NONE
 
     if scene == "system_dialog" or any(m in text for m in _SYSTEM_MARKERS):
         return SYSTEM if (modal or scene == "system_dialog"
@@ -362,7 +393,10 @@ def decide_popup(
             return PopupDecision(popup_class, DISMISS, control,
                                  str(control.get("_popup_label") or "close x"),
                                  "visual top-right close X on offer popup")
-        if allow_back_key and policy.get("back_key_fallback"):
+        # Android Back only on a proven modal scene.  At HUD/unknown it
+        # raises the exit-game prompt (2026-12-25), so park fail-closed.
+        if (allow_back_key and policy.get("back_key_fallback")
+                and _scene(inspection) in _MODAL_SCENES):
             return PopupDecision(popup_class, BACK_KEY, None, "android_back",
                                  "no visual close X; Android Back only")
         return PopupDecision(popup_class, PARK,
@@ -382,10 +416,24 @@ def decide_popup(
                              reason="system dialog is never auto-tapped")
 
     if popup_class == UNKNOWN_MODAL:
-        if allow_back_key:
+        if allow_back_key and _scene(inspection) in _MODAL_SCENES:
             return PopupDecision(popup_class, BACK_KEY, None, "android_back",
                                  "unknown modal; one Android Back attempt")
         return PopupDecision(popup_class, PARK, reason="unknown modal parked")
+
+    if is_exit_game_prompt(inspection):
+        # Exit-game prompt: exact Cancel ONLY.  The generic CONFIRM
+        # policy also allows a labeled "back", which is forbidden here;
+        # OK is never an option.  No located Cancel -> park, tap nothing.
+        controls = _exact_controls(inspection, {"cancel"})
+        if controls:
+            return PopupDecision(
+                CONFIRM, DISMISS, controls[0], "cancel",
+                "exit-game prompt: exact Cancel only, never OK/Back")
+        return PopupDecision(
+            CONFIRM, PARK,
+            reason="exit-game prompt parked: exact Cancel not located; "
+                   "OK and Android Back are forbidden")
 
     # announcement / reward / confirm: exact labeled controls only.
     # Note: spend words elsewhere in the copy (including "confirm") do

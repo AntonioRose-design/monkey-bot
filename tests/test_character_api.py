@@ -34,6 +34,7 @@ class CharacterRosterApiTests(unittest.TestCase):
         console = self.root / "LDPlayer14" / "ldconsole.exe"
         console.parent.mkdir(parents=True, exist_ok=True)
         console.write_text("test console", encoding="utf-8")
+        (console.parent / "vms" / "leidian3").mkdir(parents=True)
         response = self.client.post("/api/instances", json={
             "name": "[LD14] Character Test",
             "provider": "LDPlayer",
@@ -202,7 +203,7 @@ class CharacterRosterApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.json()["character_rotation"])
         self.assertEqual(response.json()["character_count"], 1)
-        self.assertIn("top-to-bottom", response.json()["message"])
+        self.assertIn("main account first", response.json()["message"])
         start_rotation.assert_called_once_with([instance_id], max_concurrent_slots=1)
 
     def test_character_profiles_clone_between_characters_without_sharing_scope(self):

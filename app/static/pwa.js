@@ -4,9 +4,11 @@
      (Beard standing rule, 2026-12-25: no platform left behind the
      browser). Polls the shared /api/build-info; when the build changes
      under an open page it purges shell caches, updates the service
-     worker and reloads exactly once for that build. The build chip is
-     always visible so any screenshot proves which build is running;
-     tapping it opens What's New. Native store builds do not exist —
+     worker and reloads exactly once for that build. Where a surface
+     has no build display of its own, a passive (non-button) build
+     label is shown so any screenshot proves which build is running.
+     It is never a second What's New entry: each universe surface has
+     exactly one What's New control. Native store builds do not exist —
      this is the real PWA/web update path, not a store claim. */
   const BUILD_URL = '/api/build-info';
   const POLL_MS = 60 * 1000;
@@ -28,23 +30,23 @@
   }
 
   function showChip(info) {
+    // MonkeyBot already shows its build in the top bar (#buildHash);
+    // a second floating Build label there was a duplicate old-style
+    // What's New button. Only surfaces without a build display
+    // (Monkey MultiPlayer) get the passive label, and it is a plain
+    // span: no click handler, no What's New wording.
+    if (document.getElementById('buildHash')) return;
     let chip = document.getElementById('monkeybot-build-chip');
     if (!chip) {
-      chip = document.createElement('button');
+      chip = document.createElement('span');
       chip.id = 'monkeybot-build-chip';
-      chip.type = 'button';
-      chip.title = "What's New in this build";
+      chip.setAttribute('aria-label', 'Running build');
       Object.assign(chip.style, {
         position: 'fixed', left: '10px', zIndex: '2147483000',
         bottom: 'calc(54px + env(safe-area-inset-bottom, 0px))',
-        padding: '5px 10px', borderRadius: '999px', cursor: 'pointer',
+        padding: '5px 10px', borderRadius: '999px',
         border: '1px solid rgba(250,204,21,.45)', background: 'rgba(12,16,23,.88)',
         color: '#fde68a', font: '700 11px system-ui,sans-serif',
-      });
-      chip.addEventListener('click', () => {
-        const whatsNew = document.getElementById('whatsNewButton');
-        if (whatsNew) whatsNew.click();
-        else if (window.monkeybotHardReload) window.monkeybotHardReload();
       });
       document.body.appendChild(chip);
     }

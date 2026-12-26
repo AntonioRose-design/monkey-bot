@@ -24,6 +24,10 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _ld_record(self, console):
+        # Scanner invariant: a discovered LDPlayer slot has its
+        # vms/leidian<N> folder on disk (disk truth).
+        (Path(console).parent / "vms" / "leidian0").mkdir(
+            parents=True, exist_ok=True)
         return {
             "discovery_key": "ldplayer:test:0",
             "name": "Main Nest",
@@ -329,7 +333,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         (vm_root / "leidian1").mkdir()
         real = self._ld_record(console)
         real.update({"discovery_key": "ldplayer9-0", "name": "[LD9] Main Nest", "emulator_state": "running", "status": "online"})
-        ghost = {**self._ld_record(console), "discovery_key": "ldplayer9-1", "name": "[LD9] LDPlayer-1", "emulator_index": 1}
+        ghost = {**self._ld_record(console), "discovery_key": "ldplayer9-1", "name": "[LD9] Ghost Farm", "emulator_index": 1}
         scanned = {str(console.resolve()).lower()}
 
         with patch("app.main.WINDOWS_ONLY", True), patch(
@@ -358,14 +362,14 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
         real = self._ld_record(console)
         real.update({"discovery_key": "ldplayer9-0", "name": "[LD9] Main Nest"})
         ghost = {**self._ld_record(console), "discovery_key": "ldplayer9-1",
-                 "name": "[LD9] LDPlayer-1", "emulator_index": 1,
+                 "name": "[LD9] Ghost Farm", "emulator_index": 1,
                  "emulator_state": "running", "status": "online"}
         scanned = {str(console.resolve()).lower()}
         with patch("app.main.WINDOWS_ONLY", True), patch(
             "app.main.scan_host_emulators_with_status", return_value=([real, ghost], scanned)
         ):
             discovered = self.client.post("/api/instances/discover").json()
-        ghost_id = next(row["id"] for row in discovered["instances"] if row["name"] == "[LD9] LDPlayer-1")
+        ghost_id = next(row["id"] for row in discovered["instances"] if row["name"] == "[LD9] Ghost Farm")
         account = self.client.post("/api/accounts", json={"label": "History Test"}).json()
         assigned = self.client.post("/api/assignments", json={
             "account_id": account["id"], "instance_id": ghost_id

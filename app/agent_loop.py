@@ -130,11 +130,20 @@ def classify_screen(observation: dict[str, Any]) -> str:
     except Exception:
         pass
     text = str(observation.get("text") or "").casefold()
+    if any(x in text for x in ("exit the game", "quit the game",
+                               "would you like to exit",
+                               "do you want to exit", "leave the game")):
+        # Exit-game prompt: a modal to Cancel, never a screen to Back
+        # out of (Back at HUD is what raised it).
+        return "popup_modal"
     if any(x in text for x in ("world map", "march", "coordinates")):
         return "world_map"
     if any(x in text for x in ("confirm", "cancel", "purchase", "are you sure")):
         return "popup_modal"
-    if any(x in text for x in ("mail", "quest", "alliance", "gift", "ranking", "login")):
+    if any(x in text for x in ("mail", "quest", "alliance", "gift", "ranking", "login",
+                               # Proven sub-menu title: stranded there,
+                               # Android Back recovery is safe (not HUD).
+                               "commander info")):
         return "sub_menu"
     # Never default an unrecognized screen to nest_hud: a stranded
     # Commander Info / promo menu then looked like home, so the loop
@@ -424,6 +433,15 @@ def run_ooda(
             teach_advisory=teach_advisory,
         ) if re.sub(r"\s+", " ", str(c.get("label") or "").casefold()).strip()
             not in no_progress_labels]
+        # Help All is once per run: after helping it stays gold under
+        # "There are no pending help requests.", and toast/timer
+        # fingerprint changes re-armed the same tap for a 12-step
+        # repeat loop (Alliance Tasks, Beard of Oz 2026-12-25).
+        if any(str(a.get("label") or "").casefold() == "help all"
+               for a in actions) or "no pending help requests" in text:
+            candidates = [
+                c for c in candidates
+                if str(c.get("label") or "").casefold() != "help all"]
         if state == "unknown":
             candidates = []  # fail closed: recover, never tap unknown UI
         if state == "sub_menu":
@@ -459,7 +477,12 @@ def run_ooda(
                 progress = True
                 continue
         if not candidates:
-            if state in {"sub_menu", "unknown"}:
+            # Back recovery only from a proven sub-menu.  At nest HUD or
+            # an unknown scene Android Back raises "Would you like to
+            # exit the game?" (Beard of Oz 2026-12-25), and a labeled
+            # Back/Exit tap on an unclassified frame is equally unsafe:
+            # fail closed with a named code instead.
+            if state == "sub_menu":
                 backs = [
                     item for item in _candidate_pool(observation)
                     if BACK_RE.fullmatch(str(item.get("label") or "").strip())

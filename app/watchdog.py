@@ -280,6 +280,25 @@ class EmulatorWatchdog:
         except Exception:
             pass
 
+    @staticmethod
+    def _isolate_slot_for_operator_review(instance_id: str) -> bool:
+        """BOT OFF after the relaunch limit: attempts stop, emulator stays.
+
+        Recovery-limit used to only log "operator review" while routine
+        attempts kept cascading on the slot (2026-12-25).  bot_enabled=0
+        is the same switch pause_instance uses; the emulator process is
+        never closed or relaunched by isolation.
+        """
+        try:
+            with connect() as db:
+                db.execute(
+                    "UPDATE android_instances SET bot_enabled=0,updated_at=? WHERE id=?",
+                    (_utc_now(), instance_id),
+                )
+            return True
+        except Exception:
+            return False
+
     def _allow_restart(self, instance_id: str) -> bool:
         now = time.monotonic()
         with self._lock:
@@ -353,9 +372,16 @@ class EmulatorWatchdog:
                 if reason:
                     if not self._allow_restart(instance_id):
                         if not recovery_limit_reported:
+                            # Operator-review isolation: BOT OFF so
+                            # routine attempts actually stop instead of
+                            # cascading on a slot the watchdog gave up
+                            # relaunching (2026-12-25).  The emulator
+                            # itself is left running and untouched.
+                            self._isolate_slot_for_operator_review(
+                                instance_id)
                             self._record_event(
                                 instance_id, "recovery_limit",
-                                reason + " Automatic relaunch limit reached; slot is left for operator review.",
+                                reason + " Automatic relaunch limit reached; BOT OFF, slot isolated for operator review, emulator left running.",
                                 False, serial=adb_serial,
                             )
                             recovery_limit_reported=True
