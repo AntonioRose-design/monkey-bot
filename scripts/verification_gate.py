@@ -21,6 +21,12 @@ status check. Stdlib only, no network, deterministic.
                       unknown/HUD), required guards present (return-to-
                       HUD, destination proof, single-slot lock, Cancel-
                       only exit), alliance routines declare recovery.
+  6. whats-new-fresh  What's New auto-updates by default on every
+                      universe/platform: NO What's New toggle/opt-in/
+                      prompt-only option anywhere; a dated entry must
+                      exist per universe and its newest date must be
+                      within 1 day of the release-train stamp date
+                      (stale What's New blocks merge).
 
 Usage:
   verification_gate.py --root . --config verification-gate.json
@@ -60,6 +66,19 @@ DEFAULTS = {
         {"pattern": r"press_back\s*\([^\n)]{0,60}(unknown|nest_overview)", "why": "no Back on unknown/HUD (opens exit prompt)"},
     ],
     "alliance_recovery_symbols": ["recover", "return_to_hud", "destination_proof"],
+    "whats_new_max_stale_days": 1,
+    "whats_new_universes": [],
+    # Scoped to What's New itself: the Ant Legion game auto-update
+    # setting and the launcher update mode are different features and
+    # must not false-positive here; a What's New opt-out or a
+    # prompt/manual update channel still blocks merge.
+    "whats_new_toggle_patterns": [
+        r"whats[-_ ]?new[^\n]{0,80}(toggle|opt[-_ ]?in|checkbox|switch)",
+        r"(toggle|opt[-_ ]?in|checkbox|switch)[^\n]{0,80}whats[-_ ]?new",
+        r"whatsNew(AutoUpdate|Enabled|OptIn)\s*[:=]\s*false",
+        r"whats[-_ ]?new[^\n]{0,40}auto[-_ ]?update[^\n]{0,40}(prompt[-_ ]?only|opt[-_ ]?in|disabled|off\b)",
+        r"updateChannel\s*[:=]\s*['\"](prompt|manual|opt-in|off)['\"]",
+    ],
 }
 
 def expand_globs(root: Path, globs):
@@ -237,10 +256,77 @@ class Gate:
                     self.fail("routine-isolation",
                               f"{self.rel(f)}: alliance routine has no recovery/return-to-HUD (one bad screen must not poison the rest)")
 
+
+    # 6 what's new freshness / auto-update default ------------------
+    def check_whats_new_fresh(self):
+        import datetime
+        files = expand_globs(self.root, self.cfg["surface_globs"] + self.cfg["python_globs"])
+        extra = [f for f in self.root.rglob("*") if f.is_file()
+                 and re.search(r"whats[-_]?new|changelog|release[-_]?notes", f.name, re.I)
+                 and not (set(f.relative_to(self.root).parts) & SKIP_DIRS)]
+        files = sorted(set(files) | set(extra))
+        dates = []
+        for f in files:
+            text = read(f)
+            for pat in self.cfg.get("whats_new_toggle_patterns", []):
+                if re.search(pat, text, re.I):
+                    self.fail("whats-new-fresh",
+                              f"{self.rel(f)}: What's New opt-out found "
+                              f"({pat!r}) - auto-update is default, no option")
+            is_wn = bool(re.search(r"whats[-_]?new|changelog|release[-_]?notes", f.name, re.I)) \
+                or "what's new" in text.lower() or "whatsnew" in text.lower()
+            if is_wn:
+                for y, m, d in re.findall(r"\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b", text):
+                    try: dates.append(datetime.date(int(y), int(m), int(d)))
+                    except ValueError: pass
+        stamp_date = None
+        mp = self.root / self.cfg["manifest"]
+        if mp.is_file():
+            try:
+                s = json.loads(read(mp)).get("stamp", "")
+                m = re.fullmatch(r"ALU-(\d{4})\.(\d{2})\.(\d{2})\.\d+", s or "")
+                if m: stamp_date = datetime.date(*map(int, m.groups()))
+            except Exception: pass
+        max_stale = self.cfg.get("whats_new_max_stale_days", 1)
+        if not dates:
+            self.fail("whats-new-fresh",
+                      "no dated What's New entry found (freshness unprovable = stale = blocked)")
+        elif stamp_date and (stamp_date - max(dates)).days > max_stale:
+            self.fail("whats-new-fresh",
+                      f"newest What's New entry {max(dates)} is "
+                      f"{(stamp_date - max(dates)).days}d behind release-train "
+                      f"stamp {stamp_date} (stale What's New blocks merge; auto-update it)")
+        # Per-universe: one fresh universe must not mask a stale sibling.
+        universes = self.cfg.get("whats_new_universes", [])
+        if universes:
+            wn_path = self.root / "app" / "static" / "whats-new.json"
+            try:
+                wn = json.loads(read(wn_path)) if wn_path.is_file() else {}
+            except Exception:
+                wn = {}
+            for universe in universes:
+                entries = wn.get(universe, [])
+                udates = []
+                for entry in entries:
+                    m = re.fullmatch(r"(20\d{2})-(\d{2})-(\d{2})",
+                                     str(entry.get("date", "")))
+                    if m:
+                        try: udates.append(datetime.date(*map(int, m.groups())))
+                        except ValueError: pass
+                if not udates:
+                    self.fail("whats-new-fresh",
+                              f"{universe}: no dated What's New entry "
+                              f"(freshness unprovable = stale = blocked)")
+                elif stamp_date and (stamp_date - max(udates)).days > max_stale:
+                    self.fail("whats-new-fresh",
+                              f"{universe}: newest What's New entry {max(udates)} is "
+                              f"{(stamp_date - max(udates)).days}d behind release-train "
+                              f"stamp {stamp_date} (stale What's New blocks merge)")
+
     def run(self, base=None):
         self.check_duplicate_nav(); self.check_old_styles()
         self.check_clean_replace(base); self.check_parity_stamp()
-        self.check_routine_isolation()
+        self.check_routine_isolation(); self.check_whats_new_fresh()
         return self.fails
 
 def main(argv=None):
@@ -267,7 +353,7 @@ def main(argv=None):
         print(f"VERIFICATION GATE: FAIL ({len(fails)}) - merge blocked")
         for f in fails: print(f"::error::{f}")
         return 1
-    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation")
+    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation, whats-new-fresh")
     return 0
 
 if __name__ == "__main__":
