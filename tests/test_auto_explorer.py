@@ -119,6 +119,91 @@ class AutoExplorerTests(unittest.TestCase):
             960, 540, [region("Top-up", 400, 220, 70, 24)],
         ))
 
+    def test_hud_first_topup_banner_is_not_a_centered_purchase_dialog(self):
+        # 2026-12-25 bundle: Auto-Explore skipped nearly every building with
+        # "centered purchase/top-up dialog detected" on the nest HUD.  HUD
+        # offer copy is OCR-canonicalized to "Spend Block"; that banner plus
+        # the top-bar diamond balance must not read as a dialog, and exact
+        # HUD bottom-bar anchors prove the non-modal frame.
+        hud = [
+            region("Specialized Ant", 40, 650, 130, 26),
+            region("Quests", 300, 650, 90, 26),
+            region("Bag", 450, 650, 90, 26),
+            region("Mail", 600, 650, 90, 26),
+            region("Alliance", 750, 650, 90, 26),
+            region("More", 950, 650, 90, 26),
+            region("Diamond", 820, 20, 90, 26),
+            region("Queen", 560, 300, 90, 26),
+        ]
+        for banner in (
+            [region("Spend Block", 980, 90, 120, 26)],
+            [region("First Top-up", 980, 90, 120, 26),
+             region("Gene Weekly Pass", 980, 150, 140, 26)],
+            [region("1st Top-up Rebate", 60, 90, 150, 26)],
+        ):
+            with self.subTest(banner=[item["label"] for item in banner]):
+                regions = [*hud, *banner]
+                self.assertFalse(has_centered_monetization_modal(1280, 720, regions))
+                self.assertIs(safe_ocr_region(1280, 720, regions, ("Queen",)), hud[-1])
+                self.assertFalse(has_local_spend_hazard(
+                    1280, 720, regions, hud[-1],
+                ))
+
+    def test_banner_copy_alone_is_never_a_dialog_without_hud_anchors(self):
+        # Even when bottom-bar OCR is missed, a lone Spend Block / top-up
+        # banner and far-apart aggregated labels are not modal evidence.
+        self.assertFalse(has_centered_monetization_modal(1280, 720, [
+            region("Spend Block", 980, 90, 120, 26),
+            region("Diamond", 820, 20, 90, 26),
+        ]))
+        self.assertFalse(has_centered_monetization_modal(1280, 720, [
+            region("Spend Block", 560, 330, 140, 26),
+        ]))
+        self.assertFalse(has_centered_monetization_modal(1280, 720, [
+            region("Top-up", 200, 100, 90, 26),
+            region("Diamond", 1000, 600, 90, 26),
+        ]))
+        self.assertFalse(has_centered_monetization_modal(1280, 720, [
+            region("First Top-up", 520, 60, 180, 26),
+            region("Diamond", 820, 20, 90, 26),
+        ]))
+
+    def test_real_centered_purchase_dialog_still_blocks_exploration(self):
+        modal = [
+            region("Premium Pass", 520, 180, 180, 26),
+            region("$4.99", 590, 300, 80, 26),
+            region("Purchase", 560, 420, 140, 26),
+            region("Queen", 560, 300, 90, 26),
+        ]
+        self.assertTrue(has_centered_monetization_modal(1280, 720, modal))
+        self.assertIsNone(safe_ocr_region(1280, 720, modal, ("Queen",)))
+        # Price-button + offer title with no readable action word, and a
+        # centered offer with its own Cancel, are still dialogs.
+        self.assertTrue(has_centered_monetization_modal(1280, 720, modal[:2]))
+        self.assertTrue(has_centered_monetization_modal(1280, 720, [
+            region("Spend Block", 560, 250, 140, 26),
+            region("Cancel", 560, 430, 100, 26),
+        ]))
+        # A real modal over a still-readable HUD bottom bar still blocks:
+        # the exact action + clustered price cluster overrides the veto.
+        hud = [
+            region("Quests", 300, 650, 90, 26),
+            region("Bag", 450, 650, 90, 26),
+            region("Mail", 600, 650, 90, 26),
+            region("More", 950, 650, 90, 26),
+        ]
+        self.assertTrue(has_centered_monetization_modal(1280, 720, [*hud, *modal]))
+
+    def test_target_overlapping_a_price_tag_is_never_tapped(self):
+        target = region("Queen", 560, 300, 90, 26)
+        for marker in ("$4.99", "500 💎", "First Top-up", "Spend Block"):
+            with self.subTest(marker=marker):
+                self.assertTrue(has_local_spend_hazard(
+                    1280, 720,
+                    [target, region(marker, 600, 305, 90, 26)],
+                    target,
+                ))
+
     def test_training_barracks_building_aliases_match_exact_same_row_go(self):
         for label in (
             "Melee Barracks",
