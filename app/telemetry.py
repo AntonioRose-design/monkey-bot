@@ -178,6 +178,10 @@ _FAILURE_CODE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Daily Quest overlay/destination codes (Beard of Oz run 2026-12-25:
     # monetization overlay / left drawer, no destination, no action, yet
     # a clean pass).  Bracketed codes win over generic safety/ocr codes.
+    # Routine isolation codes: HUD not proven/recovered around a routine
+    # (alliance member-login cascade, 2026-12-25).  Transient: retrying
+    # after backoff re-runs isolation first, zero unsafe taps were made.
+    ("routine_isolation", (r"routine_isolation_[a-z_]+",)),
     ("daily_quest_overlay_blocked", (r"daily_quest_overlay_blocked",)),
     ("daily_quest_destination_unverified",
      (r"daily_quest_destination_unverified",)),

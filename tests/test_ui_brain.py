@@ -24,7 +24,8 @@ class UIBrainTests(unittest.TestCase):
     def test_supported_nodes_match_requested_catalog(self):
         self.assertEqual(set(NODE_NAMES), {
             "nest_hud", "daily_quest", "arena_hub", "arena_legion_war",
-            "arena_specialized_duel", "alliance_hub", "alliance_shop",
+            "arena_specialized_duel", "alliance_hub", "alliance_member_log",
+            "alliance_shop",
             "katydid_quiz", "event_center", "hatchery", "world_map",
             "building_hub", "research_lab", "scout_post", "combat",
             "shield_inventory", "beast_den", "evolution_cave", "odyssey",

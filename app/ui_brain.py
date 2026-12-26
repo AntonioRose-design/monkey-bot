@@ -43,6 +43,7 @@ NODE_ANCHORS: dict[str, tuple[str, ...]] = {
     "arena_legion_war": ("legion war", "legion", "war season", "war ranking"),
     "arena_specialized_duel": ("specialized duel", "duel", "specialized ant", "opponent"),
     "alliance_hub": ("alliance", "alliance tech", "alliance territory", "gift level", "alliance member"),
+    "alliance_member_log": ("member log", "no logs", "alliance member", "last login", "member login"),
     "alliance_shop": ("alliance shop", "alliance coin", "weekly discount", "stock", "exchange"),
     "katydid_quiz": ("katydid", "quiz", "question", "answer", "katydid quiz"),
     "event_center": ("event center", "regular events", "holiday events", "upcoming events", "event rewards"),
@@ -104,6 +105,7 @@ SEEDED_EDGES: tuple[tuple[str, str, str], ...] = (
     ("snail", "nest_hud", "Back"),
     ("beast_den", "nest_hud", "Back"),
     ("alliance_shop", "alliance_hub", "Back"),
+    ("alliance_member_log", "alliance_hub", "Back"),
 )
 SAFE_BACK_LABELS = {"close x", "close", "back", "x", "android back", "keycode back"}
 NAVIGATION_EDGE_LABELS = {
@@ -794,6 +796,14 @@ class UIBrain:
             if score:
                 candidates.append((score, node_id, hits, best_distance))
         candidates.sort(reverse=True)
+        # Member Log / No Logs (2026-12-25 22:40) is a proven known
+        # screen: bottom-nav OCR must not outvote its title into
+        # nest_hud, and "alliance member" must not call it the hub.
+        if "member log" in joined or "member login" in joined:
+            hits = [a for a in NODE_ANCHORS["alliance_member_log"]
+                    if a in joined]
+            candidates = [(max(84.0, candidates[0][0] if candidates else 0.0),
+                           "alliance_member_log", hits, 65)]
         if candidates and candidates[0][0] >= 55:
             score, node_id, hits, distance = candidates[0]
         else:
@@ -1093,7 +1103,14 @@ def traceback_to_nest(instance_id: str, max_hops: int = 5) -> dict[str, Any]:
                 previous = steps[-1]
                 if previous["to_node"] == "pending":
                     previous["to_node"] = current
-                elif current in NODE_NAMES and previous.get("from_node") in NODE_NAMES:
+                elif (current in NODE_NAMES
+                        and previous.get("from_node") in NODE_NAMES
+                        and current == previous.get("to_node")):
+                    # Only a traversal that actually landed on the
+                    # edge's destination is verified.  Recording the
+                    # observed node unconditionally learned a verified
+                    # alliance_hub->alliance_hub self-loop (2026-12-25)
+                    # while alliance_hub->nest_hud stayed traversal 0.
                     brain.record_transition(
                         previous["from_node"], current, previous["action"], success=True,
                     )
