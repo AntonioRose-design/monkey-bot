@@ -26,7 +26,7 @@ def run(machine, options=None):
                        +(int(minutes.group(1)) if minutes else 0)); break
     if remaining is None: remaining=options.get("remaining_shield_minutes")
     if remaining is not None and int(remaining)>=threshold:
-        return {"success":True,"shield_applied":False,"reason":"existing shield above threshold","remaining_minutes":int(remaining)}
+        return {"success":True,"shield_applied":False,"shield_activations":0,"skipped":"shield above threshold","reason":"existing shield above threshold","remaining_minutes":int(remaining),"tap_count":0}
     if remaining is None and re.search(r"peace\s+shield|shield\s+remaining",text,re.I):
         return {"success":False,"shield_applied":False,"failure_code":"shield_timer_unreadable","reason":"[shield_timer_unreadable] Peace Shield is visible but its remaining timer could not be read (scene unknown/0.0 is not proof); no action taken. Shielding is never gated -- retry on a proven frame."}
     # Shield starts only from the verified Nest HUD; a stranded
@@ -66,4 +66,4 @@ def run(machine, options=None):
     if not outcome and not _nest_ready(machine,text,frame_text(machine)[1]):
         raise RuntimeError("[shield_outcome_unverified] Auto Shield Use was tapped but no activation outcome was verified; Use was not tapped again and no diamond spend was issued.")
     if not exit_nest(machine): raise RuntimeError("Auto Shield could not verify return to nest HUD.")
-    return {"success":True,"shield_applied":True,"duration":duration,"inventory_only":True,"returned_to_nest":True}
+    return {"success":True,"shield_applied":True,"shield_activations":1,"outcome_evidence":["shield_activation_toast"],"duration":duration,"inventory_only":True,"returned_to_nest":True}

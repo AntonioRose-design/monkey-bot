@@ -515,7 +515,7 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
         text = _text(inspection)
     _safe(executor, inspection, diamond_guard, routine)
     if options.get("auto_shield") is not True:
-        return {"executor": "windows_adb_inventory_shield", "verified": True, "skipped": "auto shield disabled", "taps": taps}
+        return {"executor": "windows_adb_inventory_shield", "verified": True, "skipped": "auto shield disabled", "shield_activations": 0, "tap_count": 0, "taps": taps}
     # Shield starts only from the verified Nest HUD (Beard of Oz
     # 2026-12-25: it safely refused an unknown stranded Quest screen
     # with zero taps -- correct refusal, wrong start).  Routine
@@ -540,10 +540,10 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
     threshold = int(options.get("auto_shield_below_minutes", 30)) * 60
     if remaining is not None and remaining > threshold:
         return {"executor": "windows_adb_inventory_shield", "verified": True,
-                "shield_seconds_remaining": remaining, "skipped": "shield above threshold", "taps": taps}
+                "shield_seconds_remaining": remaining, "skipped": "shield above threshold", "shield_activations": 0, "tap_count": 0, "taps": taps}
     if options.get("skip_if_outbound_combat_or_scout") is True and has_outbound_combat_or_scout(text):
         record_execution_log(instance_id, routine, "WARN", "Outbound combat/scout march detected; Auto-Bubble skipped.")
-        return {"executor": "windows_adb_inventory_shield", "verified": True, "skipped": "outbound combat/scout march", "taps": taps}
+        return {"executor": "windows_adb_inventory_shield", "verified": True, "skipped": "outbound combat/scout march", "shield_activations": 0, "tap_count": len(taps), "taps": taps}
     if remaining is None:
         raise RuntimeError(
             "[shield_timer_unreadable] Shield wording is visible but its "
@@ -578,7 +578,7 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
         message = "NO INVENTORY SHIELD AVAILABLE — DIAMOND PURCHASE BLOCKED"
         record_execution_log(instance_id, routine, "WARN", message)
         return {"executor": "windows_adb_inventory_shield", "verified": True, "skipped": message,
-                "inventory": inventory, "diamond_spend": 0, "taps": taps}
+                "inventory": inventory, "diamond_spend": 0, "shield_activations": 0, "tap_count": len(taps), "taps": taps}
     row_labels = (selected, selected.replace("Peace Shield", "Shield"))
     use = executor._find_same_row_action(inspection, row_labels, ("Use",))
     if use is None:
@@ -648,7 +648,9 @@ def execute_shield_inventory(executor, instance, options, adb_path, adb_serial, 
             "success": bool(returned_to_nest),
             "reason": (None if returned_to_nest else
                        "shield_return_to_hud_unverified"),
-            "shield_item_used": selected, "inventory": inventory,
+            "shield_item_used": selected, "shield_activations": 1,
+            "shield_applied": True, "tap_count": len(taps),
+            "inventory": inventory,
             "outcome_evidence": outcome_evidence,
             "returned_to_nest": returned_to_nest,
             "shield_seconds_remaining": renewed, "diamond_spend": 0,

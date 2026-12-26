@@ -59,7 +59,11 @@ EVIDENCE_KEYS = _ACTION_EVIDENCE_KEYS + _ACTION_LIST_KEYS + (
     "login_gift_already_claimed", "alliance_tech_already_done", "reason",
     "destination_proof", "capture_truncated", "ocr_truncated", "truncated",
     "claim_scan_completed", "milestone_chests_scanned", "status",
-    "verified_skip",
+    "verified_skip", "gift_outcome_evidence", "gift_claim_attempted",
+    "gift_checked", "help_all_sent", "help_proven", "help_nothing_pending",
+    "help_evidences", "donation_already_done", "shield_activations",
+    "shield_applied", "shield_item_used", "shield_seconds_remaining",
+    "returned_to_nest", "claim_attempts_unverified",
 )
 
 
@@ -119,18 +123,17 @@ def _action_evidence(result: dict) -> tuple[int | None, bool, int | None]:
             (max(productive) if productive else None))
 
 
-def _counts_toward_proof(result: dict, label=None) -> bool:
+def _counts_toward_proof(result: dict, label=None, routine_key='') -> bool:
     """Fail-closed: only a success with explicit, non-zero action evidence
     (not skipped, not truncated, not a verified no-op without productive
     evidence) counts as a clean proof run.  Missing evidence never counts."""
     if _capture_truncated(result, label):
         return False
     count, skipped, productive = _action_evidence(result)
-    if skipped or count is None or count == 0:
+    if skipped:
         return False
-    if _verified_noop(result) and not (productive and productive > 0):
-        return False
-    return True
+    _, met, _ = productive_requirement(routine_key, result)
+    return met
 
 
 def _capture_truncated(result: dict, label) -> bool:
@@ -140,6 +143,99 @@ def _capture_truncated(result: dict, label) -> bool:
     text = " ".join(str(result.get(k) or "") for k in ("label", "reason"))
     text = f"{text} {label or ''}".casefold()
     return CAPTURE_TRUNCATED_LABEL in text or "[truncated]" in text
+
+# --- Productive-requirement table (Beard rulings 2026-12-26) -------------
+# Proof credit needs the routine's own productive outcome. Navigation
+# tap_count / action_count / taps alone NEVER earn credit, for the five
+# target routines or any generic routine. Verified noop/skip with no
+# productive attempt is streak-neutral (no credit, no reset); an
+# attempted-but-unverified/zero outcome resets.
+ROUTINE_ALIASES = {"daily_quests": "daily_quest",
+                   "auto_shield_defense": "shield"}
+PRODUCTIVE_REQUIREMENTS = {
+    "scan_characters": "characters_scanned>=1",
+    "daily_quest": "gold_claims>=1 or milestone_claims>=1",
+    "alliance_hub": "gift outcome evidence or proven help sent",
+    "alliance_tasks": "tech_donations>=1 (per-tap outcome)",
+    "shield": "shield_activations>=1 with outcome evidence",
+}
+
+
+def _count(result, *keys):
+    vals = [c for c in (_as_count(result.get(k)) for k in keys)
+            if c is not None]
+    return max(vals) if vals else None
+
+
+def _evidence_list(result, key):
+    value = result.get(key)
+    if isinstance(value, (list, tuple, set)):
+        return [str(v) for v in value if str(v).strip()]
+    return [str(value)] if value else []
+
+
+def productive_requirement(routine_key, result):
+    """(requirement, met, attempted) for one result dict."""
+    key = ROUTINE_ALIASES.get(str(routine_key), str(routine_key))
+    req = PRODUCTIVE_REQUIREMENTS.get(key)
+    if key == "scan_characters":
+        n = _count(result, "characters_scanned", "characters", "roster")
+        return req, bool(n and n >= 1), bool(n)
+    if key == "daily_quest":
+        gold = _count(result, "gold_claims")
+        miles = _count(result, "milestone_claims", "milestones_claimed")
+        claims = _count(result, "claims")
+        met = bool((gold and gold >= 1) or (miles and miles >= 1)
+                   or (claims and claims >= 1
+                       and gold is None and miles is None))
+        attempted = bool(_count(result, "claim_attempts_unverified"))
+        return req, met, attempted
+    if key == "alliance_hub":
+        gift = bool(_count(result, "gift_level_claims")
+                    and _evidence_list(result, "gift_outcome_evidence"))
+        help_evid = [e.casefold() for e in
+                     _evidence_list(result, "help_evidences")]
+        helped = bool(result.get("help_all_sent") is True and (
+            result.get("help_proven") is True
+            or any("successfully provided help" in e for e in help_evid)))
+        attempted = bool(result.get("gift_claim_attempted") is True
+                         or result.get("help_all_sent") is True)
+        return req, gift or helped, attempted
+    if key == "alliance_tasks":
+        n = _count(result, "tech_donations", "alliance_tech_donations")
+        return req, bool(n and n >= 1), bool(n)
+    if key == "shield":
+        n = _count(result, "shield_activations")
+        if n is None and result.get("shield_applied") is True:
+            n = 1
+        met = bool(n and n >= 1
+                   and _evidence_list(result, "outcome_evidence"))
+        return req, met, bool(n)
+    # Generic fallback: productive work product only, never taps alone.
+    _, _, productive = _action_evidence(result)
+    return "productive outcome evidence (taps alone never count)", \
+        bool(productive and productive > 0), bool(productive)
+
+
+def _neutral_noop(result, attempted):
+    """Verified noop/skip, nothing attempted: neutral, no credit."""
+    if attempted:
+        return False
+    if _count(result, "claim_attempts_unverified"):
+        return False
+    if _verified_noop(result):
+        return True
+    if result.get("skipped") or result.get("verified_skip"):
+        return True
+    if str(result.get("status") or "").casefold() in {
+            "skipped", "verified_skip", "verified-skip"}:
+        return True
+    if result.get("donation_already_done") is True:
+        return True
+    if result.get("help_nothing_pending") is True:
+        return True
+    return False
+
 
 _lock = threading.Lock()
 _heartbeats: dict[str, dict] = {}
@@ -209,13 +305,17 @@ def streak_for(routine_key: str) -> int:
         # no-op rows never seed or extend a streak, even if stored
         # outcome=success with a pass verdict.  Evidence may live at the
         # metadata top level and/or inside the stored verdict dict.
+        if verdict.get("streak_neutral") is True \
+                and verdict.get("proof_credit") is False:
+            continue  # verified noop/skip: neither extends nor resets
         if verdict.get("label") in _NON_PROOF_LABELS \
                 or verdict.get("proof_credit") is False \
                 or verdict.get("counts_toward_proof") is False:
             break
         if row["outcome"] == "success" and verdict.get("verdict") == "pass" \
                 and _counts_toward_proof({**meta, **verdict},
-                                         verdict.get("label")):
+                                         verdict.get("label"),
+                                         routine_key):
             streak += 1
         else:
             break  # fail, no-op, missing evidence, or pre-verdict history
@@ -236,28 +336,30 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
              if diamonds_before is not None and diamonds_after is not None else None)
     verdict = "pass" if outcome == "success" else "fail"
     action_count, skipped, productive = _action_evidence(result)
-    verified_noop = _verified_noop(result) and not (
-        productive and productive > 0)
+    requirement, productive_met, attempted = productive_requirement(
+        routine_key, result)
+    verified_noop = _verified_noop(result) and not productive_met
+    streak_neutral = False
     counts_toward_proof = False
     if verdict == "pass" and _capture_truncated(result, label):
         verdict, label = "fail", CAPTURE_TRUNCATED_LABEL
-    elif verdict == "pass" and (skipped or action_count == 0
-                                 or verified_noop):
-        # Skipped / verified-skip / verified no-op / zero-action: honest
-        # terminal, but no work product -- fail zero_action_not_proven,
-        # never a clean-run proof streak (PR #282 reference).
+    elif verdict == "pass" and delta is not None and delta < 0:
+        verdict, label = "fail", "diamond_delta_negative"
+    elif verdict == "pass" and skipped:
+        # Skipped/verified-skip never earns credit, even with counts.
         verdict, label = "fail", ZERO_ACTION_LABEL
-    elif verdict == "pass" and action_count is None:
-        # Fail-closed (Beard review PR #281): no action evidence at all
-        # is not proof of work, however clean the success looks.
-        verdict, label = "fail", MISSING_EVIDENCE_LABEL
+        streak_neutral = _neutral_noop(result, attempted)
+    elif verdict == "pass" and not productive_met:
+        # No productive outcome (noop, tap-only, missing evidence):
+        # fail zero_action_not_proven, no credit. Verified noop/skip
+        # with no attempt is streak-neutral; attempted/zero resets.
+        verdict, label = "fail", ZERO_ACTION_LABEL
+        streak_neutral = _neutral_noop(result, attempted)
     elif verdict == "pass":
         counts_toward_proof = True
-    if verdict == "pass" and delta is not None and delta < 0:
-        verdict, label = "fail", "diamond_delta_negative"
-        counts_toward_proof = False
     streak = streak_for(routine_key)
-    streak_after = streak + 1 if counts_toward_proof else 0
+    streak_after = (streak + 1 if counts_toward_proof
+                    else streak if streak_neutral else 0)
     shot = str(screenshot_path or result.get("screenshot") or "") or None
     return {
         "run_id": str(run_id or ""), "routine_key": str(routine_key),
@@ -272,7 +374,10 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "verified_noop": verified_noop,
         "counts_toward_proof": counts_toward_proof,
         "proof_credit": counts_toward_proof,
-        "evidence_missing": action_count is None,
+        "evidence_missing": not productive_met and not streak_neutral,
+        "productive_requirement": requirement,
+        "productive_met": productive_met,
+        "streak_neutral": streak_neutral,
         "proven": counts_toward_proof and streak_after >= PROVEN_STREAK,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "delivery": {"state": "not_configured" if not os.environ.get(
