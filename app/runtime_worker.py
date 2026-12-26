@@ -57,7 +57,6 @@ from .auto_explorer import (
     building_drawer_visible,
     building_go_region,
     daily_quest_go_region,
-    daily_quest_gold_claim_regions,
     daily_quest_row_seen,
     daily_quest_swipe,
     daily_quest_tasks_to_run,
@@ -82,6 +81,7 @@ from .auto_explorer import (
     safe_ocr_region,
     _same_row_candidates,
 )
+from .auto_explorer import daily_quest_gold_claim_regions
 log=logging.getLogger("monkey_bot.runtime_worker")
 def parse(value):
     if not value:return None
