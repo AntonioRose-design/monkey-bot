@@ -311,7 +311,7 @@
     wrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font:600 12px Inter,system-ui,sans-serif';
     var btn = document.createElement('button');
     btn.id = 'scanAllPagesButton'; btn.type = 'button'; btn.textContent = 'SCAN ALL PAGES';
-    btn.style.cssText = 'min-height:36px;padding:7px 12px;white-space:nowrap;border-radius:999px;border:1px solid rgba(245,197,66,.55);background:rgba(20,16,6,.94);color:#ffe49a;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45)';
+    btn.style.cssText = 'min-height:44px;padding:7px 12px;white-space:nowrap;border-radius:999px;border:1px solid rgba(245,197,66,.55);background:rgba(20,16,6,.94);color:#ffe49a;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45)';
     var status = document.createElement('div');
     status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
     status.style.cssText = 'max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 10px;border-radius:10px;background:rgba(10,12,18,.92);color:#e2e8f0;display:none';
