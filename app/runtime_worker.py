@@ -11111,7 +11111,7 @@ class DirectRuntimeManager:
         _watch_deadline = time.monotonic() + deadline_seconds + self.deadline_grace_seconds
         _stalled = False
         while thread.is_alive() and time.monotonic() < _watch_deadline:
-            thread.join(timeout=5.0)
+            thread.join(timeout=max(0.05, min(5.0, _watch_deadline - time.monotonic())))
             try:
                 from .run_verdict import heartbeat as _hb
                 _entry = _hb(instance_id)
