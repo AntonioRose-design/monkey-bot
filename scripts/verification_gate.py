@@ -80,7 +80,7 @@ class Gate:
     def __init__(self, root, cfg):
         self.root, self.cfg, self.fails, self.notes = root, cfg, [], []
     def fail(self, check, msg): self.fails.append(f"[{check}] {msg}")
-    def rel(self, p): return str(p.relative_to(self.root))
+    def rel(self, p): return p.relative_to(self.root).as_posix()
 
     # 1 duplicate nav -------------------------------------------------
     def check_duplicate_nav(self):
