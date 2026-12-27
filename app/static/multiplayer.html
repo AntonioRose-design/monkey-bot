@@ -186,7 +186,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
 <body>
 <header class="top">
  <div class="brand"><div class="mark"><img id="brandLogo" alt="Monkey MultiPlayer logo"></div><div><small>ANT LEGION · YOUR NESTS</small><h1>Monkey MultiPlayer</h1><p>Run many nests side by side</p></div></div>
- <div class="top-actions"><button class="cyan" id="quickActions" type="button">⌘ Quick actions</button><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" type="button" id="refresh" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
+ <div class="top-actions"><span class="connection" id="buildHash" title="Build details">MonkeyBot</span><button class="cyan" id="quickActions" type="button">⌘ Quick actions</button><span class="connection"><i class="dot" id="dot"></i><span id="connection">CONNECTING</span></span><button class="cyan" type="button" id="refresh" data-hard-reload title="Hard reload — clears cached UI and loads the latest build (F5 / Ctrl+R)">Refresh</button></div>
 </header>
 <nav class="universe-orbitbar" aria-label="Four Universe navigation">
  <div class="universe-orbitnav">
@@ -1134,6 +1134,26 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
  }
  try{if(sessionStorage.getItem('monkeyAutoSetupFinalize')==='true'){$('autoSetup').dataset.finalize='true';$('autoSetup').textContent='Complete Auto-Setup after Android Install'}}catch(_){}
  boot();
+})();
+/* Build chip: same current-build source as MonkeyBot Home
+   (/api/desktop/build checkout commit), never the engine boot build
+   that left this chip stale. pwa.js sees #buildHash and does not add
+   its floating duplicate. */
+(function(){
+ var chip=document.getElementById('buildHash');if(!chip)return;
+ function refreshBuildChip(){
+  fetch('/api/desktop/build',{cache:'no-store'}).then(function(r){
+   if(!r.ok)throw new Error('build '+r.status);return r.json();
+  }).then(function(build){
+   var commit=build.commit_hash&&build.commit_hash!=='unknown'?build.commit_hash:'';
+   chip.textContent='MonkeyBot v'+(build.app_version||'—')+(commit?' · '+commit.slice(0,8):'');
+   chip.title=commit?'Build '+commit:'MonkeyBot v'+(build.app_version||'');
+   chip.dataset.buildCommit=commit;
+  }).catch(function(){chip.textContent='MonkeyBot';chip.title='Build details unavailable';});
+ }
+ refreshBuildChip();
+ document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')refreshBuildChip();});
+ window.setInterval(refreshBuildChip,60000);
 })();
 </script>
 <script src="/static/logos-whatsnew.js" defer></script>
