@@ -2,14 +2,20 @@
 
 Rule (Beard, 2026-12-27): no stale base, ever. A PR head must
 contain the current main tip -- merge-base(head, main) == main --
-or the gate FAILS named stale_base until the branch is recut or
-rebased onto current main. Unresolvable refs fail closed.
+or advance the base to itself exactly (fork-sync shape: head =
+source main, base = target main diverged only by its prior sync
+merge commits, merge-base != base tip; merging head into base is
+clean and lands exactly on head's tree). Otherwise the gate FAILS
+named stale_base until the branch is recut or rebased onto current
+main. Unresolvable refs fail closed.
 
 Mutation-tested both ways, because a gate that cannot fail is
 prose: a branch cut from an older main fails, the same change
-recut onto current main passes, and the data-only What's New
-carve-out (screenshot-evidence only, #308) is preserved on a
-current base while never exempting a stale one.
+recut onto current main passes, a legitimate sync passes without
+deadlock while a sync-shaped head dropping target-only content
+still fails, and the data-only What's New carve-out
+(screenshot-evidence only, #308) is preserved on a current base
+while never exempting a stale one.
 """
 from __future__ import annotations
 
@@ -133,6 +139,67 @@ class StaleBaseMutationTests(unittest.TestCase):
         gate = self.stale_fails(self.main, self.sha("HEAD"))
         self.assertEqual(gate.fails, [])
 
+    def sync_shape(self, monkey_file=None):
+        """Fork-sync shape: head = source main advanced past the
+        last sync, base = target main whose tip is its own prior
+        sync merge commit. merge-base(head, base) is the last
+        synced source tip, never the base tip."""
+        self.git("checkout", "-q", "-b", "sync-target", self.old_main)
+        if monkey_file:
+            (self.root / monkey_file).write_text("target only\n",
+                                                 encoding="utf-8")
+            self.commit_all("target unique content")
+        self.git("merge", "-q", "--no-ff", "--no-edit", self.main)
+        base = self.sha("HEAD")
+        head = self.branch_with("sync-source", self.main,
+                                filename="source-advance.txt")
+        return base, head
+
+    def test_legitimate_sync_advance_passes_no_deadlock(self):
+        # Target main diverged only by its prior sync merge commit;
+        # requiring head to contain the base tip deadlocks this
+        # forever. Merging head into base lands exactly on head.
+        base, head = self.sync_shape()
+        merge_base = self.git("merge-base", head, base).strip()
+        self.assertEqual(merge_base, self.main)
+        self.assertNotEqual(merge_base, base)
+        gate = self.stale_fails(base, head)
+        self.assertEqual(gate.fails, [], gate.fails)
+        self.assertTrue(any("sync advance" in n for n in gate.notes),
+                        gate.notes)
+
+    def test_sync_with_target_unique_content_still_fails(self):
+        # Rollback guard: base content head lacks must survive --
+        # a head that would drop target-only content is stale,
+        # however sync-shaped its graph looks.
+        base, head = self.sync_shape(monkey_file="target-only.txt")
+        gate = self.stale_fails(base, head)
+        self.assertTrue(any("[stale_base]" in f for f in gate.fails),
+                        gate.fails)
+
+    def test_sync_conflicting_with_base_still_fails(self):
+        self.git("checkout", "-q", "-b", "sync-target", self.old_main)
+        self.git("merge", "-q", "--no-ff", "--no-edit", self.main)
+        (self.root / "main-advance.txt").write_text("target edit\n",
+                                                    encoding="utf-8")
+        self.commit_all("target edits synced file")
+        base = self.sha("HEAD")
+        self.git("checkout", "-q", "-b", "sync-source", self.main)
+        (self.root / "main-advance.txt").write_text("source edit\n",
+                                                    encoding="utf-8")
+        self.commit_all("source edits same file")
+        gate = self.stale_fails(base, self.sha("HEAD"))
+        self.assertTrue(any("[stale_base]" in f
+                            and "conflicts" in f
+                            for f in gate.fails), gate.fails)
+
+    def test_old_head_against_advanced_base_still_fails(self):
+        # Head is simply the old main: merging it into current main
+        # lands on main's tree, not head's -- a rollback, not a sync.
+        gate = self.stale_fails(self.main, self.old_main)
+        self.assertTrue(any("[stale_base]" in f for f in gate.fails),
+                        gate.fails)
+
     def test_local_default_head_stale_and_current(self):
         self.branch_with("stale-local", self.old_main)
         self.assertTrue(self.stale_fails(self.main).fails)
@@ -221,6 +288,12 @@ class StaleBaseMutationTests(unittest.TestCase):
         result = self.run_cli(self.main, head)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("[stale_base]", result.stdout)
+
+    def test_cli_sync_advance_has_no_stale_base_fail(self):
+        base, head = self.sync_shape()
+        result = self.run_cli(base, head)
+        self.assertNotIn("[stale_base]", result.stdout)
+        self.assertIn("stale_base: sync advance", result.stdout)
 
     def test_cli_current_head_has_no_stale_base_fail(self):
         head = self.branch_with("current-cli", self.main)

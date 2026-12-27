@@ -51,11 +51,26 @@ status check. Stdlib only, no network, deterministic.
                       still scan both files as before.
   8. stale_base       no stale base, ever: merge-base(PR head,
                       current main) must equal current main, i.e. the
-                      PR head must contain the current main tip.
-                      A branch cut from an older main FAILS named
-                      stale_base until recut/rebased onto current
-                      main; unresolvable base/head or no merge-base
-                      fails closed. The data-only What's New
+                      PR head must contain the current main tip --
+                      or the merge must advance the base to the head
+                      exactly (sync shape, below). A branch cut from
+                      an older main FAILS named stale_base until
+                      recut/rebased onto current main; unresolvable
+                      base/head or no merge-base fails closed.
+                      Sync shape: a fork-sync PR (head = source main,
+                      base = target main behind) diverges from its
+                      base by the target's own prior sync merge
+                      commits, so merge-base != base tip forever and
+                      a tip-containment-only rule deadlocks every
+                      sync after the first. It passes only when
+                      merging head into base is clean and yields
+                      exactly head's tree -- the base adds no content
+                      beyond the merge-base that head lacks, so the
+                      merge advances base to head and reintroduces
+                      nothing stale. A stale feature branch fails
+                      this: base content it lacks survives the merge,
+                      so the merge tree differs from head's tree.
+                      The data-only What's New
                       carve-out is screenshot-evidence only and
                       never exempts a stale base. The pull_request
                       checkout HEAD is GitHub's merge commit, which
@@ -764,9 +779,14 @@ class Gate:
         base is the current main head (CI: pull_request.base.sha);
         head is the PR head (CI: pull_request.head.sha, NOT the
         merge-commit checkout HEAD). Pass iff
-        merge-base(head, base) == base. Anything unprovable fails
-        closed. No carve-out: data-only What's New changes are
-        exempt from screenshot evidence only, never from this.
+        merge-base(head, base) == base, or the sync-advance shape:
+        merging head into base (from their merge-base) is clean and
+        yields exactly head's tree, i.e. base's commits beyond the
+        merge-base -- a sync target's prior sync merge commits --
+        add no content head lacks, so merging advances base to head
+        exactly. Anything unprovable fails closed. No carve-out:
+        data-only What's New changes are exempt from screenshot
+        evidence only, never from this.
         """
         if not base:
             self.notes.append("stale_base: no --base, check not run "
@@ -811,16 +831,51 @@ class Gate:
                       f"current main {base_sha[:12]}; freshness "
                       f"unprovable = blocked, recut onto current main")
             return
-        if merge_base != base_sha:
-            self.fail("stale_base",
-                      f"merge-base {merge_base[:12]} != current main "
-                      f"{base_sha[:12]}: PR head {head_sha[:12]} was "
-                      f"cut from a stale base; recut/rebase onto "
-                      f"current main {base_sha[:12]} before merge "
-                      f"(no stale base, no exceptions)")
+        if merge_base == base_sha:
+            self.notes.append(f"stale_base: merge-base == current main "
+                              f"{base_sha[:12]}, head is current")
             return
-        self.notes.append(f"stale_base: merge-base == current main "
-                          f"{base_sha[:12]}, head is current")
+        # Sync-advance shape: base diverged from head only by
+        # commits that add no content head lacks (a sync target's
+        # prior sync merge commits: head = source main, base =
+        # target main behind, merge-base != base tip). Requiring
+        # head to contain the base tip would deadlock every sync
+        # after the first, since the target's sync merge commit is
+        # never in the source main. Pass only if merging head into
+        # base is clean and lands exactly on head's tree; a stale
+        # feature branch keeps base content it lacks in the merge
+        # tree, so it still fails. Content proof, no opt-out flag.
+        r = git("rev-parse", "--verify", f"{head_sha}^{{tree}}")
+        head_tree = r.stdout.strip()
+        if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}",
+                                                 head_tree):
+            self.fail("stale_base",
+                      f"head {head_sha[:12]} tree unresolvable; "
+                      f"freshness unprovable = blocked, recut onto "
+                      f"current main {base_sha[:12]}")
+            return
+        r = git("merge-tree", "--write-tree", "--no-messages",
+                f"--merge-base={merge_base}", head_sha, base_sha)
+        merge_tree = (r.stdout.splitlines() or [""])[0].strip()
+        if r.returncode == 0 and merge_tree == head_tree:
+            self.notes.append(
+                f"stale_base: sync advance, merge-base "
+                f"{merge_base[:12]} != base {base_sha[:12]} but base "
+                f"adds no content head {head_sha[:12]} lacks; merge "
+                f"lands exactly on head tree, base advances to head")
+            return
+        why = ("merge conflicts with current main"
+               if r.returncode == 1 else
+               "merge tree != head tree: current main content is "
+               "not in head" if r.returncode == 0 else
+               f"merge-tree unprovable (exit {r.returncode}: "
+               f"{r.stderr.strip()[:120]})")
+        self.fail("stale_base",
+                  f"merge-base {merge_base[:12]} != current main "
+                  f"{base_sha[:12]} and {why}: PR head "
+                  f"{head_sha[:12]} was cut from a stale base; "
+                  f"recut/rebase onto current main {base_sha[:12]} "
+                  f"before merge (no stale base, no exceptions)")
 
     def run(self, base=None, head=None):
         self.check_duplicate_nav(); self.check_old_styles()
