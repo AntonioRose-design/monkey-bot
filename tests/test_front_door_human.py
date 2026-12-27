@@ -29,7 +29,7 @@ class FrontDoorHumanTests(unittest.TestCase):
         # zoom crop, no voids, no blurred wings (Antonio 2026-12-24).
         self.assertIn("center/contain", self.css)
         self.assertIn("aspect-ratio:16/9", self.css)
-        self.assertIn("width:min(100vw,1920px,92dvh)", self.css)
+        self.assertIn("width:min(100%,1920px,92dvh)", self.css)
         self.assertIn("max-width:min(97vw,2400px)", self.css)
         self.assertNotIn("/cover", self.css)  # cover was the zoom crop
         self.assertNotIn("center 38%/cover", self.css)  # old zoom crop
