@@ -112,6 +112,14 @@
   "monkeybot": [
     {
       "badge": "Fixed",
+      "body": "Every routine run now reports its pass or fail verdict out of the desktop and only counts as delivered when the receiving side confirms it arrived. Queued verdicts from an outage send on the next run, and nothing counts as proven until a routine passes clean three times in a row. Included in this build; proven only after a live run shows the delivery confirmed.",
+      "curated": true,
+      "date": "2026-12-27",
+      "status": "merged-not-live-proven",
+      "title": "Verdicts actually deliver, confirmed by name"
+    },
+    {
+      "badge": "Fixed",
       "body": "Fleet scanning no longer polls every emulator's own ADB tool: mismatched tools were killing each other's connection server every few seconds, so a running nest could vanish mid-scan. MonkeyBot now asks its one canonical ADB tool once. Included in this build; it counts as proven only after it works on a real setup.",
       "curated": true,
       "date": "2026-12-27",
@@ -230,16 +238,6 @@
       "sha": "7dd81ef",
       "status": "live-proven",
       "title": "Membership pricing: Basic $10 / Elite $25 / VIP $34.99, fair routine tiers"
-    },
-    {
-      "badge": "New",
-      "body": "MonkeyBot watches its emulators and reconnects dropped ADB on its own — bounded, backoff-protected, never a global restart. Every heal is recorded in the Self-Healing panel.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 181,
-      "sha": "4c31df8",
-      "status": "merged-not-live-proven",
-      "title": "Self-Healing is now automatic"
     }
   ]
 }

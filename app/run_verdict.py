@@ -17,6 +17,8 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request as URLRequest, urlopen
 
 HEARTBEAT_STALL_SECONDS = 45.0
 PROVEN_STREAK = 3
@@ -391,8 +393,8 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "streak_neutral": streak_neutral,
         "proven": counts_toward_proof and streak_after >= PROVEN_STREAK,
         "finished_at": datetime.now(timezone.utc).isoformat(),
-        "delivery": {"state": "not_configured" if not os.environ.get(
-            "MONKEYBOT_VERDICT_ENDPOINT") else "pending"},
+        "delivery": {"state": "pending" if _verdict_endpoint()
+                     else "not_configured"},
     }
 
 
@@ -408,18 +410,138 @@ def verdict_line(v: dict) -> str:
             f"delivery={v['delivery']['state']}")
 
 
-def emit_verdict(v: dict, *, root: Path | None = None) -> dict:
-    """Log line + verdict JSON + outbox. Best-effort, never raises."""
+# --- Verdict delivery drain (Beard 2026-12-27) ---------------------------
+# Root cause fixed: the endpoint env only flipped state to "pending" and
+# nothing was ever sent. Now emit_verdict writes the local JSON + outbox
+# first, then drains the outbox oldest-first to the AccountMaster verdict
+# receiver, proving this PC with the already-enrolled Remote Fleet relay
+# host credential (same pattern as scan_delivery.py). delivery=sent ONLY
+# on a receiver ack naming the same run_id; acked run_ids are recorded in
+# delivery.jsonl and never resent. Missing credential / disabled endpoint
+# / receiver failure are honest named states, never a fake sent.
+DEFAULT_VERDICT_ENDPOINT = "https://accountmaster.pages.dev/api/verdict-report"
+_HOST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_DRAIN_CAP = 10
+
+
+def _verdict_endpoint() -> str | None:
+    raw = os.environ.get("MONKEYBOT_VERDICT_ENDPOINT", "").strip()
+    if raw.casefold() in ("off", "none", "disabled"):
+        return None
+    return raw or DEFAULT_VERDICT_ENDPOINT
+
+
+def _relay_credential() -> tuple[str, str] | None:
+    config = {}
+    path = Path(os.environ.get(
+        "MONKEY_BOT_REMOTE_CONFIG_PATH",
+        str(Path.home() / ".monkeybot" / "remote_relay.json")))
     try:
-        from .execution_logs import record_execution_log
-        record_execution_log(
-            v["instance_id"] or None, "Run Verdict",
-            "SUCCESS" if v["verdict"] == "pass" else "ERROR",
-            verdict_line(v))
-    except Exception:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        config = value if isinstance(value, dict) else {}
+    except (OSError, ValueError, TypeError):
+        config = {}
+    host_id = str(os.environ.get("MONKEY_BOT_REMOTE_HOST_ID")
+                  or config.get("host_id") or "").strip()
+    host_token = str(os.environ.get("MONKEY_BOT_REMOTE_HOST_TOKEN")
+                     or config.get("host_token") or "").strip()
+    if not _HOST_ID_RE.match(host_id) or len(host_token) < 32:
+        return None
+    return host_id, host_token
+
+
+def _post_verdict(endpoint, credential, verdict, opener) -> tuple[bool, str]:
+    if not endpoint.startswith("https://"):
+        return False, "endpoint_not_https"
+    payload = dict(verdict)
+    if payload.get("screenshot"):
+        payload["screenshot"] = re.split(r"[\\/]", str(payload["screenshot"]))[-1]
+    request = URLRequest(
+        endpoint,
+        data=json.dumps({"kind": "monkeybot-run-verdict",
+                         "verdict": payload}).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json",
+                 "X-Relay-Host-Id": credential[0],
+                 "X-Relay-Host-Token": credential[1],
+                 "User-Agent": "monkeybot-desktop-verdict"})
+    try:
+        with opener(request, timeout=10) as response:
+            ack = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        return False, f"http_{exc.code}"
+    except (URLError, TimeoutError, ValueError, OSError) as exc:
+        return False, f"unreachable:{type(exc).__name__}"
+    if ack.get("ok") and ack.get("delivered") \
+            and ack.get("run_id") == verdict.get("run_id"):
+        return True, ""
+    return False, "ack_mismatch"
+
+
+def drain_outbox(base: Path, *, opener=None) -> dict:
+    """Send unacked outbox verdicts oldest-first. Returns run_id->delivery."""
+    opener = opener or urlopen
+    endpoint = _verdict_endpoint()
+    if not endpoint:
+        return {}
+    credential = _relay_credential()
+    outbox = base / "outbox.jsonl"
+    try:
+        lines = outbox.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    acked = set()
+    try:
+        for line in (base / "delivery.jsonl").read_text(
+                encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("state") == "sent" and rec.get("run_id"):
+                acked.add(str(rec["run_id"]))
+    except OSError:
         pass
+    results: dict[str, dict] = {}
+    seen = set()
+    sent_count = 0
+    for line in lines:
+        if sent_count >= _DRAIN_CAP:
+            break
+        try:
+            verdict = json.loads(line)
+        except ValueError:
+            continue
+        run_id = str(verdict.get("run_id") or "")
+        if not run_id or run_id in acked or run_id in seen:
+            continue
+        seen.add(run_id)
+        if credential is None:
+            delivery = {"state": "not_configured",
+                        "reason": "relay_credential_not_enrolled"}
+        else:
+            ok, reason = _post_verdict(endpoint, credential, verdict, opener)
+            delivery = ({"state": "sent"} if ok
+                        else {"state": "failed", "reason": reason})
+        sent_count += 1
+        results[run_id] = delivery
+        try:
+            with (base / "delivery.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({
+                    "run_id": run_id, **delivery,
+                    "at": datetime.now(timezone.utc).isoformat()}) + "\n")
+        except OSError:
+            pass
+        if delivery.get("reason") == "http_429":
+            break  # rate limited: stop draining, retry next emit
+    return results
+
+
+def emit_verdict(v: dict, *, root: Path | None = None, opener=None) -> dict:
+    """Local JSON + outbox first, drain delivery, then log the verdict
+    line with its honest delivery state. Best-effort, never raises."""
+    base = (root or Path(__file__).resolve().parents[1]) / "logs" / "verdicts"
     try:
-        base = (root or Path(__file__).resolve().parents[1]) / "logs" / "verdicts"
         base.mkdir(parents=True, exist_ok=True)
         name = re.sub(r"[^A-Za-z0-9_.-]", "_", v["run_id"] or "run")
         payload = json.dumps(v, indent=2)
@@ -427,6 +549,27 @@ def emit_verdict(v: dict, *, root: Path | None = None) -> dict:
         (base / f"{name}.json").write_text(payload, encoding="utf-8")
         with (base / "outbox.jsonl").open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(v) + "\n")
+    except Exception:
+        pass
+    try:
+        results = drain_outbox(base, opener=opener)
+        if v["run_id"] in results:
+            v["delivery"] = results[v["run_id"]]
+        elif not _verdict_endpoint():
+            v["delivery"] = {"state": "not_configured",
+                             "reason": "endpoint_disabled"}
+        # Rewrite the verdict JSON so delivery state on disk is final.
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_", v["run_id"] or "run")
+        (base / f"{name}.json").write_text(
+            json.dumps(v, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+    try:
+        from .execution_logs import record_execution_log
+        record_execution_log(
+            v["instance_id"] or None, "Run Verdict",
+            "SUCCESS" if v["verdict"] == "pass" else "ERROR",
+            verdict_line(v))
     except Exception:
         pass
     return v
