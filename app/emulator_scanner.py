@@ -266,6 +266,21 @@ def _remember_shared_adb(path: str | Path) -> str:
     return resolved
 
 
+def _established_canonical_adb() -> str | None:
+    """The canonical binary already established for this process, if any.
+
+    Only a remembered MONKEY_EMULATOR_ADB that still exists counts as
+    established.  A fresh host search is NOT established canonical: it
+    can turn up an unrelated PATH adb, and letting that override a
+    caller-verified provider binary (or a test fixture) is what broke
+    the resolvers on CI runners that ship their own adb.
+    """
+    configured = os.environ.get("MONKEY_EMULATOR_ADB", "").strip()
+    if configured and Path(configured).is_file():
+        return _remember_shared_adb(configured)
+    return None
+
+
 def find_monkeybot_adb() -> str | None:
     """Resolve the ONE canonical ADB binary for this process.
 
@@ -276,9 +291,9 @@ def find_monkeybot_adb() -> str | None:
     resolved wins process-wide via MONKEY_EMULATOR_ADB, and LDPlayer's
     bundled adb outranks PATH so the fleet and MonkeyEmu agree.
     """
-    configured = os.environ.get("MONKEY_EMULATOR_ADB", "").strip()
-    if configured and Path(configured).is_file():
-        return _remember_shared_adb(configured)
+    established = _established_canonical_adb()
+    if established:
+        return established
     if WINDOWS_ONLY:
         for console in _find_executables(("ldconsole.exe", "dnconsole.exe")):
             for candidate in (console.parent / "adb.exe", console.parent / "adb" / "adb.exe", console.parent.parent / "adb.exe"):
@@ -349,13 +364,27 @@ def _canonical_adb_devices() -> tuple[str | None, str]:
     return adb, _run([adb, "devices", "-l"])
 
 def _enforce_canonical_adb(adb_path: str | Path | None) -> Path | None:
-    """Canonical binary wins over any caller-supplied provider binary.
+    """One binary process-wide, without a fresh search overriding proof.
 
-    A caller passing HD-Adb.exe/nox_adb.exe (BlueStacks launch) would
-    otherwise fight the canonical server on shared port 5037, including
-    kill-server/start-server on version mismatch.  The caller path is
-    only a fallback when no canonical binary resolves at all.
+    An established canonical binary wins over any caller-supplied
+    provider binary: a caller passing HD-Adb.exe/nox_adb.exe after the
+    fleet canonical is known would otherwise fight its server on
+    shared port 5037, including kill-server/start-server on version
+    mismatch.  When nothing is established yet, a caller-verified
+    binary becomes the canonical one (remembered resolved) instead of
+    a fresh host search overriding it with an unrelated PATH adb --
+    that search-first override broke resolve_tcp/resolve_ldplayer on
+    hosts (CI runners) whose PATH adb differs from the verified
+    provider binary.  With no caller binary, canonical discovery runs.
+    The caller spelling is returned so identity-registry keys keep
+    matching the path the caller verified.
     """
+    established = _established_canonical_adb()
+    if established:
+        return Path(established)
+    if adb_path and Path(adb_path).is_file():
+        _remember_shared_adb(adb_path)
+        return Path(adb_path)
     canonical = find_monkeybot_adb()
     if canonical:
         return Path(canonical)
@@ -777,7 +806,12 @@ def resolve_ldplayer_adb_serial(
                 f"{known_index}, not index {slot}; refusing to resolve or "
                 "drive the wrong emulator.",
             )
-    adb = _enforce_canonical_adb(adb_path) or Path(find_adb_for_console(console_path))
+    # No caller binary: find_adb_for_console keeps its established-
+    # canonical, then LDPlayer-sibling, then PATH priority.  Routing
+    # this through a fresh canonical search would let a PATH adb
+    # outrank the install's own bundled binary.
+    adb = (_enforce_canonical_adb(adb_path) if adb_path
+           else Path(find_adb_for_console(console_path)))
     if adb.name.lower() not in {"adb.exe", "adb", "hd-adb.exe", "nox_adb.exe"} or not adb.is_file():
         raise FileNotFoundError(
             "A verified ADB executable is required for this LDPlayer installation."
@@ -1943,9 +1977,9 @@ def find_adb_for_console(console_path: str) -> str:
     The process-wide canonical binary (MONKEY_EMULATOR_ADB) wins when
     already resolved: mixing binaries kills the shared ADB server.
     """
-    configured = os.environ.get("MONKEY_EMULATOR_ADB", "").strip()
-    if configured and Path(configured).is_file():
-        return str(Path(configured).resolve())
+    established = _established_canonical_adb()
+    if established:
+        return established
     console = Path(console_path)
     candidates = [
         console.parent / "adb.exe",
