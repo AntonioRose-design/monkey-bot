@@ -2,30 +2,34 @@
 
 Rule (Beard, 2026-12-27): no stale base, ever. A PR head must
 contain the current main tip -- merge-base(head, main) == main --
-or advance the base to itself exactly (fork-sync shape: head =
-source main, base = target main diverged only by its prior sync
-merge commits, merge-base != base tip; merging head into base is
-clean and lands exactly on head's tree). Otherwise the gate FAILS
-named stale_base until the branch is recut or rebased onto current
-main. Unresolvable refs fail closed.
+or be the one exact sync exemption: workflow flag/context present
+and verified head AntonioRose-design/monkey-bot:main into base
+monkey1923/monkey-bot:main, merge-base (last-synced ancestor) in
+both chains, head strictly past it, merge clean landing exactly
+on head's tree. Otherwise the gate FAILS named stale_base until
+the branch is recut or rebased onto current main. Unresolvable
+refs fail closed.
 
 Mutation-tested both ways, because a gate that cannot fail is
 prose: a branch cut from an older main fails, the same change
 recut onto current main passes, a legitimate sync passes without
-deadlock while a sync-shaped head dropping target-only content
-still fails, and the data-only What's New carve-out
-(screenshot-evidence only, #308) is preserved on a current base
-while never exempting a stale one.
+deadlock while fake sync label, fork head, wrong repo/branch,
+old head, target-only content and conflicting sync all fail,
+and the data-only What's New carve-out (screenshot-evidence
+only, #308) is preserved on a current base while never
+exempting a stale one.
 """
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location(
@@ -45,6 +49,12 @@ CFG.update({
         "app/static/logos-whatsnew.js": "whats-new-literal",
     },
 })
+
+SYNC_OK = {"flag": True,
+           "head_repo": "AntonioRose-design/monkey-bot",
+           "head_ref": "main",
+           "base_repo": "monkey1923/monkey-bot",
+           "base_ref": "main"}
 
 LOGOS_JS = (
     '(function (global) {\n'
@@ -109,9 +119,12 @@ class StaleBaseMutationTests(unittest.TestCase):
         self.commit_all(name)
         return self.sha("HEAD")
 
-    def stale_fails(self, base, head=None):
+    def stale_fails(self, base, head=None, sync=None):
+        # sync=None in tests means NO workflow context ({}), so a
+        # real Actions event payload in CI cannot leak into a
+        # mutation; env-context tests opt in explicitly.
         gate = gate_mod.Gate(self.root, CFG)
-        gate.check_stale_base(base, head)
+        gate.check_stale_base(base, head, {} if sync is None else sync)
         return gate
 
     def test_stale_base_fails_named(self):
@@ -163,17 +176,17 @@ class StaleBaseMutationTests(unittest.TestCase):
         merge_base = self.git("merge-base", head, base).strip()
         self.assertEqual(merge_base, self.main)
         self.assertNotEqual(merge_base, base)
-        gate = self.stale_fails(base, head)
+        gate = self.stale_fails(base, head, dict(SYNC_OK))
         self.assertEqual(gate.fails, [], gate.fails)
-        self.assertTrue(any("sync advance" in n for n in gate.notes),
-                        gate.notes)
+        self.assertTrue(any("sync exemption verified" in n
+                            for n in gate.notes), gate.notes)
 
     def test_sync_with_target_unique_content_still_fails(self):
         # Rollback guard: base content head lacks must survive --
         # a head that would drop target-only content is stale,
         # however sync-shaped its graph looks.
         base, head = self.sync_shape(monkey_file="target-only.txt")
-        gate = self.stale_fails(base, head)
+        gate = self.stale_fails(base, head, dict(SYNC_OK))
         self.assertTrue(any("[stale_base]" in f for f in gate.fails),
                         gate.fails)
 
@@ -188,7 +201,7 @@ class StaleBaseMutationTests(unittest.TestCase):
         (self.root / "main-advance.txt").write_text("source edit\n",
                                                     encoding="utf-8")
         self.commit_all("source edits same file")
-        gate = self.stale_fails(base, self.sha("HEAD"))
+        gate = self.stale_fails(base, self.sha("HEAD"), dict(SYNC_OK))
         self.assertTrue(any("[stale_base]" in f
                             and "conflicts" in f
                             for f in gate.fails), gate.fails)
@@ -196,9 +209,119 @@ class StaleBaseMutationTests(unittest.TestCase):
     def test_old_head_against_advanced_base_still_fails(self):
         # Head is simply the old main: merging it into current main
         # lands on main's tree, not head's -- a rollback, not a sync.
-        gate = self.stale_fails(self.main, self.old_main)
+        gate = self.stale_fails(self.main, self.old_main,
+                                dict(SYNC_OK))
         self.assertTrue(any("[stale_base]" in f for f in gate.fails),
                         gate.fails)
+
+    def test_sync_shape_without_workflow_flag_fails(self):
+        # Same graph as the legitimate sync, no flag/context:
+        # content shape alone is not an exemption any more.
+        base, head = self.sync_shape()
+        gate = self.stale_fails(base, head)
+        self.assertTrue(any("[stale_base]" in f
+                            and "no workflow sync flag" in f
+                            for f in gate.fails), gate.fails)
+        no_flag = dict(SYNC_OK, flag=False)
+        gate = self.stale_fails(base, head, no_flag)
+        self.assertTrue(any("[stale_base]" in f for f in gate.fails),
+                        gate.fails)
+
+    def test_fake_sync_label_and_wrong_facts_fail(self):
+        base, head = self.sync_shape()
+        mutations = [
+            # Fake label, feature-branch head, flag claimed.
+            dict(SYNC_OK, head_ref="fix/sync-please",
+                 labels=["sync"]),
+            # Fork head claiming the exemption.
+            dict(SYNC_OK, head_repo="someone/monkey-bot"),
+            # Same-repo PR claiming the exemption.
+            dict(SYNC_OK,
+                 base_repo="AntonioRose-design/monkey-bot"),
+            # Right repos, wrong base branch.
+            dict(SYNC_OK, base_ref="develop"),
+            # Flag alone, no facts at all.
+            {"flag": True, "labels": ["sync"]},
+        ]
+        for sync in mutations:
+            gate = self.stale_fails(base, head, sync)
+            self.assertTrue(
+                any("[stale_base]" in f
+                    and "sync exemption not verified" in f
+                    for f in gate.fails), (sync, gate.fails))
+
+    def test_old_head_not_past_last_synced_fails(self):
+        # Head is exactly the last-synced ancestor: judged against
+        # last-synced it advances nothing, however exact the facts.
+        base, _head = self.sync_shape()
+        gate = self.stale_fails(base, self.main, dict(SYNC_OK))
+        self.assertTrue(any("[stale_base]" in f
+                            and "does not advance past" in f
+                            for f in gate.fails), gate.fails)
+
+    def test_genuine_stale_pr_with_flag_claim_fails(self):
+        head = self.branch_with("stale-claiming-sync", self.old_main)
+        gate = self.stale_fails(self.main, head, dict(SYNC_OK))
+        self.assertTrue(any("[stale_base]" in f for f in gate.fails),
+                        gate.fails)
+
+    def event_payload(self, head_repo, head_ref, base_repo,
+                      base_ref, labels=()):
+        path = self.root / "event.json"
+        path.write_text(json.dumps({"pull_request": {
+            "head": {"ref": head_ref,
+                     "repo": {"full_name": head_repo}},
+            "base": {"ref": base_ref,
+                     "repo": {"full_name": base_repo}},
+            "labels": [{"name": n} for n in labels]}}),
+            encoding="utf-8")
+        return {"GITHUB_EVENT_PATH": str(path),
+                "GITHUB_REPOSITORY": base_repo}
+
+    def test_actions_event_context_exact_sync_passes(self):
+        # Workflow predating GATE_* flag: runner event payload is
+        # the workflow context, facts still verified exactly.
+        base, head = self.sync_shape()
+        env = self.event_payload(
+            "AntonioRose-design/monkey-bot", "main",
+            "monkey1923/monkey-bot", "main")
+        with mock.patch.dict(os.environ, env, clear=False):
+            for key in list(os.environ):
+                if key.startswith("GATE_"):
+                    del os.environ[key]
+            gate = gate_mod.Gate(self.root, CFG)
+            gate.check_stale_base(base, head)  # sync from env
+        self.assertEqual(gate.fails, [], gate.fails)
+
+    def test_actions_event_fake_label_wrong_branch_fails(self):
+        base, head = self.sync_shape()
+        env = self.event_payload(
+            "AntonioRose-design/monkey-bot", "fix/not-main",
+            "monkey1923/monkey-bot", "main", labels=["sync"])
+        with mock.patch.dict(os.environ, env, clear=False):
+            for key in list(os.environ):
+                if key.startswith("GATE_"):
+                    del os.environ[key]
+            gate = gate_mod.Gate(self.root, CFG)
+            gate.check_stale_base(base, head)
+        self.assertTrue(any("[stale_base]" in f for f in gate.fails),
+                        gate.fails)
+
+    def test_gate_env_flag_verified_not_trusted(self):
+        base, head = self.sync_shape()
+        env = {"GATE_SYNC_EXEMPTION": "true",
+               "GATE_HEAD_REPO": "someone/monkey-bot",
+               "GATE_HEAD_REF": "main",
+               "GATE_BASE_REPO": "monkey1923/monkey-bot",
+               "GATE_BASE_REF": "main"}
+        sync = gate_mod.sync_context_from_env(env)
+        gate = self.stale_fails(base, head, sync)
+        self.assertTrue(any("[stale_base]" in f for f in gate.fails),
+                        gate.fails)
+        env["GATE_HEAD_REPO"] = "AntonioRose-design/monkey-bot"
+        sync = gate_mod.sync_context_from_env(env)
+        gate = self.stale_fails(base, head, sync)
+        self.assertEqual(gate.fails, [], gate.fails)
 
     def test_local_default_head_stale_and_current(self):
         self.branch_with("stale-local", self.old_main)
@@ -255,7 +378,7 @@ class StaleBaseMutationTests(unittest.TestCase):
         head = self.data_only_branch("data-current", self.main)
         gate = gate_mod.Gate(self.root, CFG)
         gate.check_broken_styles(self.main)
-        gate.check_stale_base(self.main, head)
+        gate.check_stale_base(self.main, head, {})
         self.assertEqual(gate.fails, [], gate.fails)
         self.assertTrue(any("data-only" in n for n in gate.notes),
                         gate.notes)
@@ -267,18 +390,20 @@ class StaleBaseMutationTests(unittest.TestCase):
         gate = gate_mod.Gate(self.root, CFG)
         gate.check_broken_styles(self.main)
         self.assertEqual(gate.fails, [], gate.fails)
-        gate.check_stale_base(self.main, head)
+        gate.check_stale_base(self.main, head, {})
         self.assertTrue(any("[stale_base]" in f for f in gate.fails),
                         gate.fails)
 
-    def run_cli(self, base, head):
+    def run_cli(self, base, head, *extra):
         (self.root / "gate.json").write_text("{}", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("GATE_", "GITHUB_"))}
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "verification_gate.py"),
              "--root", str(self.root), "--config", "gate.json",
-             "--base", base, "--head", head],
+             "--base", base, "--head", head, *extra],
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=120, check=False)
+            errors="replace", timeout=120, check=False, env=env)
 
     def test_cli_head_wiring_blocks_stale(self):
         # Other checks fail on this minimal tree by design; the
@@ -289,11 +414,34 @@ class StaleBaseMutationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("[stale_base]", result.stdout)
 
-    def test_cli_sync_advance_has_no_stale_base_fail(self):
+    def test_cli_sync_exemption_exact_facts_pass(self):
+        base, head = self.sync_shape()
+        result = self.run_cli(
+            base, head, "--sync-exemption=true",
+            "--head-repo", "AntonioRose-design/monkey-bot",
+            "--head-ref", "main",
+            "--base-repo", "monkey1923/monkey-bot",
+            "--base-ref", "main")
+        self.assertNotIn("[stale_base]", result.stdout)
+        self.assertIn("stale_base: sync exemption verified",
+                      result.stdout)
+
+    def test_cli_sync_flag_fork_head_still_blocks(self):
+        base, head = self.sync_shape()
+        result = self.run_cli(
+            base, head, "--sync-exemption=true",
+            "--head-repo", "someone/monkey-bot",
+            "--head-ref", "main",
+            "--base-repo", "monkey1923/monkey-bot",
+            "--base-ref", "main")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("[stale_base]", result.stdout)
+
+    def test_cli_sync_shape_without_flag_still_blocks(self):
         base, head = self.sync_shape()
         result = self.run_cli(base, head)
-        self.assertNotIn("[stale_base]", result.stdout)
-        self.assertIn("stale_base: sync advance", result.stdout)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("[stale_base]", result.stdout)
 
     def test_cli_current_head_has_no_stale_base_fail(self):
         head = self.branch_with("current-cli", self.main)
