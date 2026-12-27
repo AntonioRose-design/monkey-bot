@@ -40,7 +40,7 @@ class THeroResponsiveTests(unittest.TestCase):
         self.assertIn("center/contain", self.css)  # whole scene, no zoom crop
         self.assertIn("aspect-ratio:16/9", self.css)  # box = art ratio, no crop
         self.assertNotIn("/cover", self.css)  # cover was the zoom crop
-        self.assertIn("width:min(100vw,1920px,92dvh)", self.css)  # hero height <=51.75dvh, routines above fold
+        self.assertIn("width:min(100%,1920px,92dvh)", self.css)  # hero height <=51.75dvh, routines above fold
         self.assertNotIn("156dvh", self.css)  # old cap pushed routines below fold
         self.assertIn("clamp(34px,4.5vw,54px)", self.css)  # fluid headline fits capped hero
         self.assertIn("min-height:44px", self.css)  # touch targets

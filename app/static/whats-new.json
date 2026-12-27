@@ -112,7 +112,7 @@
   "monkeybot": [
     {
       "badge": "Fixed",
-      "body": "The front-page artwork no longer pushes your routines and Start below the bottom of the window on desktop: the whole picture still shows, sized so the controls stay in view. And when MonkeyBot Desktop is not running yet, the browser now says 50 runnable routines with the engine offline instead of looking like zero routines. Included in this build; it counts as proven only after it works on a real setup.",
+      "body": "The front-page artwork no longer pushes your routines and Start below the bottom of the window on desktop: the whole picture still shows, sized so the controls stay in view. And when MonkeyBot Desktop is not running yet, the browser now says 50 runnable routines with the engine offline instead of looking like zero routines. Included in this build; it counts as proven only after it works on a real setup. Desktop page now scrolls past the hero so Fleet, Matrix and Vision are fully reachable, and Monkey MultiPlayer shows the same current build as MonkeyBot Home instead of a stale one. Included in this build; proven only after it works on the desktop screen.",
       "curated": true,
       "date": "2026-12-26",
       "status": "merged-not-live-proven",
