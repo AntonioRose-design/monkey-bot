@@ -6,6 +6,7 @@ import subprocess
 import time
 from typing import Any, Callable
 
+from .calibrated_drag import plan_calibrated_drag
 from .process_utils import run_hidden
 
 DIRECTIONS = {
@@ -45,11 +46,17 @@ def pan_world_map(
     start_y = center_y - int(dy * distance * 0.48)
     end_x = center_x + int(dx * distance * 0.48) + rng.randint(-12, 12)
     end_y = center_y + int(dy * distance * 0.48) + rng.randint(-12, 12)
-    duration = rng.randint(380, 620)
-    start_x = max(24, min(width - 24, start_x))
-    start_y = max(24, min(height - 24, start_y))
-    end_x = max(24, min(width - 24, end_x))
-    end_y = max(24, min(height - 24, end_y))
+    # Calibrated drag: the planner clamps inside the margin and derives
+    # duration from distance at a resolution-independent velocity, so a
+    # bigger nest does not fling the map faster than a smaller one.
+    plan = plan_calibrated_drag(
+        width, height,
+        (start_x / width, start_y / height), (end_x / width, end_y / height),
+        min_duration_ms=380, max_duration_ms=620,
+    )
+    start_x, start_y = plan.start
+    end_x, end_y = plan.end
+    duration = plan.duration_ms
     # Identity before input: canonical serial only, wrong/unproven
     # emulator refused with a named code and zero swipes sent.
     from .adb_stability import verify_input_identity
@@ -70,6 +77,8 @@ def pan_world_map(
         "start": [start_x, start_y],
         "end": [end_x, end_y],
         "duration_ms": duration,
+        "distance_px": plan.distance_px,
+        "calibrated_drag": True,
         "jitter_px": 12,
         "magnitude": magnitude,
     }
@@ -139,11 +148,12 @@ def scroll_menu_until_target(
     target_set = {str(item).strip().casefold() for item in target_labels if str(item).strip()}
     if not target_set:
         raise ValueError("at least one exact target label is required")
-    x = int(width * 0.70)
-    if direction == "down":
-        start_y, end_y = int(height * 0.72), int(height * 0.48)
-    else:
-        start_y, end_y = int(height * 0.48), int(height * 0.72)
+    # Same lane as before (x 70%, y 72%<->48%); the planner calibrates
+    # duration to the drag distance instead of a fixed 420ms fling.
+    start_fraction, end_fraction = (0.72, 0.48) if direction == "down" else (0.48, 0.72)
+    plan = plan_calibrated_drag(
+        width, height, (0.70, start_fraction), (0.70, end_fraction),
+    )
     from .adb_stability import verify_input_identity
     serial = verify_input_identity(adb_path, serial)
     swipes = 0
@@ -156,7 +166,7 @@ def scroll_menu_until_target(
             break
         result = runner(
             [adb_path, "-s", serial, "shell", "input", "swipe",
-             str(x), str(start_y), str(x), str(end_y), "420"],
+             *plan.swipe_args()],
             capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=5, check=False, creationflags=_quiet_flags(),
         )
