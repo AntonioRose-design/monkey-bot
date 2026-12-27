@@ -3,7 +3,12 @@ from __future__ import annotations
 import re
 from .flyer_common import tap_label, frame_text, exit_nest, _nest_ready
 def run(machine, options=None):
-    options=options or {}; threshold=max(1,int(options.get("below_minutes",30)))
+    options=options or {}
+    if options.get("auto_shield") is False:
+        return {"success":True,"shield_applied":False,"shield_activations":0,
+                "skipped":"auto_shield_disabled","tap_count":0,
+                "reason":"Auto Shield toggle is off; no shield action taken."}
+    threshold=max(1,int(options.get("below_minutes",30)))
     text,regions=frame_text(machine)
     # Same-line shield timer in full: "Shield 1h 20m" is 80 minutes, not
     # 20 -- reading only the minutes part re-applied a shield from

@@ -86,7 +86,7 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         self.assertEqual({item["routine_key"] for item in profile["routines"]}, EXPECTED_ROUTINES)
 
         bazaar = next(item for item in profile["routines"] if item["routine_key"] == "supply_caravan")
-        self.assertEqual(bazaar["label"], "Bazaar — Resource Transport Caravan")
+        self.assertEqual(bazaar["label"], "Bazaar — Resource Transport Caravan (set Main Nest first)")
         self.assertEqual(bazaar["sub_options"]["target_main_nest_name"], "")
         self.assertEqual(bazaar["sub_options"]["target_main_nest_coords"], "")
         self.assertTrue(bazaar["sub_options"]["auto_read_bazaar_transport_terms"])
@@ -108,7 +108,7 @@ class RoutineMatrixUpgradeTests(unittest.TestCase):
         self.assertEqual(routine["label"], "Scan Characters")
         self.assertEqual(routine["group"], "Account & Fleet")
         self.assertEqual(routine["cooldown_hours"], 24)
-        self.assertTrue(routine["sub_options"]["scan_all_characters"])
+        self.assertNotIn("scan_all_characters", routine["sub_options"])  # retired dead option
 
     def test_pheromone_exposes_only_explicit_controls_and_migrates_legacy_placeholders(self):
         from fastapi import HTTPException

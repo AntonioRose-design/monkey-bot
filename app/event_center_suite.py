@@ -35,6 +35,18 @@ EVENT_HANDLER_KEYS = {
     "Rare Hatchery": "rare_hatchery",
 }
 EVENT_MODULE_NAMES = tuple(event for events in EVENT_MODULES_BY_TAB.values() for event in events)
+# Named Event Center events with NO action handler: the sweep opens and
+# scans them, then reports scan_only. Single source for the UI/API label
+# so scan-only coverage can never silently read as automation.
+SCAN_ONLY_EVENT_NAMES = (
+    "Global Ace Ant", "Elite Tournament", "Break Through", "Garden Mayhem",
+    "Jester's Showtime", "Advent Calendar Gift Box", "Lucky Carnival",
+    "Gala Shop",
+)
+EVENT_COVERAGE = {
+    **{name: "handler" for name in EVENT_HANDLER_KEYS},
+    **{name: "scan_only" for name in SCAN_ONLY_EVENT_NAMES},
+}
 EVENT_OPTION_KEYS = {
     "Specialized Ant Operation": "specialized_ant_operation_enabled",
     "Bug Flipper": "bug_flipper_enabled",
