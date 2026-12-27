@@ -31,7 +31,7 @@ if not exist ".venv\Scripts\pythonw.exe" goto :PythonWindowMissing
 
 echo.
 echo [MonkeyBot Desktop] Opening the local desktop control deck...
-start "" ".venv\Scripts\pythonw.exe" "app\desktop_launcher.py"
+start "" ".venv\Scripts\pythonw.exe" -m app.desktop_launcher
 exit /b 0
 
 :PythonMissing
