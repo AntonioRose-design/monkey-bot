@@ -1248,9 +1248,14 @@ class DirectADBExecutor:
                     stack.remove(context)
                 if not stack:
                     runs.pop(instance_id, None)
-        duration_ms = max(
-            0, int((clock() - context.get("started_monotonic", clock())) * 1000)
-        )
+        _finished_monotonic = clock()
+        _started_monotonic = context.get("started_monotonic")
+        _monotonic_ordered = (
+            _started_monotonic is not None
+            and _finished_monotonic >= _started_monotonic)
+        duration_ms = (
+            max(0, int((_finished_monotonic - _started_monotonic) * 1000))
+            if _started_monotonic is not None else 0)
         _captures = (getattr(self, "_capture_counters", {}) or {}).pop(
             instance_id, {"count": 0, "total_ms": 0, "fast": 0, "full": 0})
         safe_record_run_event(
@@ -1277,6 +1282,14 @@ class DirectADBExecutor:
         # None / complete=False -- never invented.
         _identity = context.get("identity") or {}
         _device = (getattr(self, "_active_devices", {}) or {}).get(instance_id)
+        # Vision state is measured, never assumed/defaulted: if the
+        # probe fails, measured=False and enabled=None.
+        try:
+            _vision_enabled = bool(vision7_enabled())
+            _vision_measured = True
+        except Exception:
+            _vision_enabled = None
+            _vision_measured = False
         _chain = {
             "execution": {
                 "run_id": context.get("run_id"),
@@ -1301,15 +1314,37 @@ class DirectADBExecutor:
                 "count": _captures.get("count", 0),
                 "fast": _captures.get("fast", 0),
                 "full": _captures.get("full", 0),
-                "vision_default_on": True,
+                "vision_measured": _vision_measured,
+                "vision_enabled": _vision_enabled,
                 "captured": bool(_captures.get("count", 0)),
             },
+            "timestamps": {
+                "started_monotonic": _started_monotonic,
+                "finished_monotonic": _finished_monotonic,
+                "duration_ms": duration_ms,
+                "monotonic_ordered": bool(_monotonic_ordered),
+            },
+            "complete": False,
         }
-        _chain["complete"] = bool(
-            _chain["execution"]["executor"]
-            and _chain["character"]["character_name"]
-            and _chain["device"]["adb_serial"]
-            and _chain["fresh_captures"]["captured"])
+
+        def _finalize_chain() -> None:
+            # complete never overstates (Monkey review 2026-12-27):
+            # productive objective met AND account AND character AND
+            # device AND measured+enabled vision with fresh captures
+            # AND monotonic timestamps. Any missing link -> False.
+            _chain["complete"] = bool(
+                _chain["execution"]["executor"]
+                and _chain["objective"]["productive_met"] is True
+                and _chain["character"]["account_id"]
+                and _chain["character"]["character_id"]
+                and _chain["character"]["character_name"]
+                and _chain["device"]["instance_id"]
+                and _chain["device"]["adb_serial"]
+                and _chain["fresh_captures"]["captured"]
+                and _chain["fresh_captures"]["vision_measured"]
+                and _chain["fresh_captures"]["vision_enabled"] is True
+                and _chain["timestamps"]["monotonic_ordered"])
+
         metadata["evidence_chain"] = _chain
         try:
             from .run_verdict import build_verdict, clear_heartbeat, emit_verdict, heartbeat
@@ -1324,12 +1359,13 @@ class DirectADBExecutor:
                 "productive_requirement")
             _chain["objective"]["productive_met"] = verdict.get(
                 "productive_met")
+            _finalize_chain()
             verdict["evidence_chain"] = _chain
             metadata["verdict"] = verdict
             emit_verdict(verdict)
             clear_heartbeat(instance_id)
         except Exception:
-            pass
+            _finalize_chain()
         safe_finish_routine_run(
             context.get("run_id"), outcome, duration_ms=duration_ms,
             popup_count=context.get("popup_count", 0),
