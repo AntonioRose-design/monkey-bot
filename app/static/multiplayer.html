@@ -1135,8 +1135,6 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
  try{if(sessionStorage.getItem('monkeyAutoSetupFinalize')==='true'){$('autoSetup').dataset.finalize='true';$('autoSetup').textContent='Complete Auto-Setup after Android Install'}}catch(_){}
  boot();
 })();
-</script>
-<script>
 /* Build chip: same current-build source as MonkeyBot Home
    (/api/desktop/build checkout commit), never the engine boot build
    that left this chip stale. pwa.js sees #buildHash and does not add
