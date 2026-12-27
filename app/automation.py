@@ -86,7 +86,7 @@ CATALOG={
 "daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True,"claim_login_gift":True,"claim_growth_free_rewards":True,"claim_login_box":True}),
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True,"claim_system_mail":True,"claim_alliance_mail":True,"claim_battle_reports":False,"claim_gold_only":True,"return_to_nest":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
-"alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True}),
+"alliance_tasks":("Alliance Tasks","Daily & Base",{"respect_daily_cap":True,"max_donations":20}),
 "building_upgrading":("Building Upgrading","Daily & Base",{"building_priority":list(BUILDING_UPGRADE_TARGETS),"auto_follow_queen_prerequisites":True,"require_resource_precheck":True,"block_diamond_instant_upgrade":True,"upgrade_building_honor_level":False}),
 "research":("Research","Daily & Base",{"avoid_premium_speedups":True,"max_research_queues":1}),
 "talents":("Talents","Daily & Base",{"use_free_actions_only":True,"talent_path":"Economy","auto_switch_by_task":True,"auto_switch_commander_gear":True,"manual_override_enabled":False,"unlocked_preset_only":True}),
@@ -667,6 +667,9 @@ def safe_options(key,supplied):
             raise HTTPException(422, "Free Alliance Shop claims must remain enabled")
     if key == "in_game_quiz" and merged["require_human_confirmation"] is not False:
         raise HTTPException(422, "Verified exact-match quiz automation must not be downgraded to an unverified answer path")
+    if key=="alliance_tasks":
+        if isinstance(merged["max_donations"],bool) or not isinstance(merged["max_donations"],int) or not 1<=merged["max_donations"]<=20:
+            raise HTTPException(422,"max_donations must be between 1 and 20")
     if key=="research" and merged["avoid_premium_speedups"] is not True:
         raise HTTPException(422,"Research must keep premium speedups disabled.")
     if key=="building_upgrading":

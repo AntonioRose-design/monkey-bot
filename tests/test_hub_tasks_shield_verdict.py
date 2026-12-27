@@ -132,3 +132,24 @@ def test_neutral_rows_neither_extend_nor_reset_streak():
     assert streak([clean, neutral, clean, clean]) == 3
     assert streak([neutral, neutral, neutral]) == 0
     assert streak([clean, attempted, clean, clean]) == 1
+
+def test_gift_center_fresh_claim_with_outcome_only():
+    assert _v("gift_center", {"tap_count": 3, "gift_claims": 1,
+              "outcome_evidence": ["Login Box:claim_control_cleared"],
+              "gift_claim_attempted": True})["proof_credit"] is True
+    # Tap/count alone, no post-tap outcome: attempted, resets, no credit.
+    v = _v("gift_center", {"tap_count": 3, "gift_claims": 1,
+           "gift_claim_attempted": True})
+    assert v["proof_credit"] is False and v["streak_neutral"] is False
+
+
+def test_gift_center_already_claimed_neutral_no_credit():
+    v = _v("gift_center", {"tap_count": 2, "gift_claims": 0,
+           "already_claimed": True, "verified_noop": True})
+    assert v["proof_credit"] is False and v["streak_neutral"] is True
+
+
+def test_alliance_support_already_done_neutral_no_credit():
+    v = _v("alliance_support", {"tap_count": 4, "free_tech_donations": 0,
+           "alliance_tech_already_done": True})
+    assert v["proof_credit"] is False and v["streak_neutral"] is True

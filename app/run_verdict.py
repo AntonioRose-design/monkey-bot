@@ -35,7 +35,7 @@ _ACTION_EVIDENCE_KEYS = (
     "characters_scanned", "donations", "help_count", "completed_count",
     "collected_count", "claimed_count", "completed_actions",
     "alliance_tech_donations", "tech_donations", "free_tech_donations",
-    "milestone_claims", "gift_level_claims", "personal_claims",
+    "milestone_claims", "gift_level_claims", "gift_claims", "personal_claims",
     "phase_claims", "red_dot_claims", "settlement_claims", "free_claims",
     "completed_tasks", "completed_steps", "completed_pins",
     "pins_completed", "exchanges_completed", "free_hatches_completed",
@@ -159,6 +159,7 @@ PRODUCTIVE_REQUIREMENTS = {
     "daily_quest": "gold_claims>=1 or milestone_claims>=1",
     "alliance_hub": "gift outcome evidence or proven help sent",
     "alliance_tasks": "tech_donations>=1 (per-tap outcome)",
+    "gift_center": "gift_claims>=1 with post-tap outcome evidence",
     "shield": "shield_activations>=1 with outcome evidence",
 }
 
@@ -206,6 +207,12 @@ def productive_requirement(routine_key, result):
     if key == "alliance_tasks":
         n = _count(result, "tech_donations", "alliance_tech_donations")
         return req, bool(n and n >= 1), bool(n)
+    if key == "gift_center":
+        n = _count(result, "gift_claims")
+        met = bool(n and n >= 1
+                   and _evidence_list(result, "outcome_evidence"))
+        attempted = bool(result.get("gift_claim_attempted") is True or n)
+        return req, met, attempted
     if key == "shield":
         n = _count(result, "shield_activations")
         if n is None and result.get("shield_applied") is True:
@@ -233,6 +240,8 @@ def _neutral_noop(result, attempted):
             "skipped", "verified_skip", "verified-skip"}:
         return True
     if result.get("donation_already_done") is True:
+        return True
+    if result.get("alliance_tech_already_done") is True:
         return True
     if result.get("help_nothing_pending") is True:
         return True

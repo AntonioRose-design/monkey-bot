@@ -1739,6 +1739,9 @@ def execute_gift_center(executor, instance, options, adb_path, adb_serial, stop_
     routine = "Gift Center — Login Box"
     taps: list[dict] = []
     claimed: list[str] = []
+    fresh_claims: list[str] = []
+    already_claimed: list[str] = []
+    outcome_evidence: list[str] = []
     if options.get("block_paid_passes") is not True:
         raise RuntimeError("Gift Center paid-pass blocklist must remain enabled.")
     inspection = _navigate_to_hud_menu(executor, instance_id, routine, ("Gift Center",), adb_path, adb_serial, taps, stop_event, r"\bgift\s+center\b.{0,100}\b(?:login\s+box|login\s+gift)\b")
@@ -1755,6 +1758,7 @@ def execute_gift_center(executor, instance, options, adb_path, adb_serial, stop_
             row = _row_context(inspection, region, 0.95)
             if re.search(r"claimed|received|collected", row, re.IGNORECASE):
                 claimed.append(target + " (already claimed)")
+                already_claimed.append(target)
                 continue
             if is_hard_blocked_game_action(str(region.get("label") or ""), row):
                 continue
@@ -1762,7 +1766,25 @@ def execute_gift_center(executor, instance, options, adb_path, adb_serial, stop_
             if diamond_guard(guarded["text"]):
                 raise RuntimeError("Gift Center: unrelated purchase confirmation visible; Login Box claim paused.")
             inspection = _safe_screen_tap(executor, instance_id, routine, adb_path, adb_serial, guarded, region, taps, stop_event)
+            # A tap alone is never proof: require post-tap outcome evidence
+            # (row now claimed/received/collected, or the same-row Claim
+            # control is gone) before counting a fresh claim.
+            post_region = executor._find_same_row_action(
+                inspection, (target,), ("Claim",))
+            post_row = (_row_context(inspection, post_region, 0.95)
+                        if post_region is not None else "")
+            if post_region is None:
+                outcome_evidence.append(target + ":claim_control_cleared")
+            elif re.search(r"claimed|received|collected", post_row,
+                           re.IGNORECASE):
+                outcome_evidence.append(target + ":claimed_row_verified")
+            else:
+                raise RuntimeError(
+                    "[gift_center_claim_unverified] Gift Center: tapped "
+                    f"Claim for {target} but no post-tap claimed outcome "
+                    "was verified; not reported as success.")
             claimed.append(target)
+            fresh_claims.append(target)
         if all((not options.get(option, True)) or any(name.startswith(target) for name in claimed)
                for target, option in targets):
             break
@@ -1778,7 +1800,13 @@ def execute_gift_center(executor, instance, options, adb_path, adb_serial, stop_
             "Login Gift claim or already-claimed evidence was proven "
             f"(destination_proof={proof}); not reported as success.")
     return {"executor":"windows_adb_gift_center_login_claims","verified":True,
-            "claimed":claimed,"destination_proof":proof,
+            "claimed":claimed,"gift_claims":len(fresh_claims),
+            "claims":len(fresh_claims),
+            "outcome_evidence":outcome_evidence,
+            "gift_claim_attempted":bool(fresh_claims),
+            "already_claimed":bool(already_claimed and not fresh_claims),
+            "verified_noop":bool(already_claimed and not fresh_claims),
+            "destination_proof":proof,
             "tap_count":len(taps),"taps":taps,"diamond_spend":0}
 
 
