@@ -136,7 +136,14 @@ class DirectRuntimeSafetyTests(unittest.TestCase):
                     context["task"], context["instance"], context["options"],
                     threading.Event(), context.get("rules"),
                 )
-            self.assertTrue(result["verified"])
+            # Zero talent taps = no proven change: neutral skip, never
+            # verified on zero actions (no proof/streak credit).
+            self.assertFalse(result["verified"])
+            self.assertTrue(result["skipped"])
+            self.assertTrue(result["verified_skip"])
+            self.assertEqual(result["reason"],
+                             "talent_preset_no_verified_change")
+            self.assertEqual(result["taps"], [])
             self.assertEqual(result["executor"], "windows_adb_talent_preset")
 
     def test_three_consecutive_slot_errors_pause_bounded_with_auto_resume(self):
