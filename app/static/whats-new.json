@@ -111,6 +111,14 @@
   ],
   "monkeybot": [
     {
+      "badge": "Improved",
+      "body": "Map panning and menu scrolling now use calibrated dragging: the drag distance and speed are worked out from your screen size, so the same gesture moves the same amount on every nest instead of flinging further on bigger screens, and a drag that cannot be measured safely stops instead of tapping. Included in this build; it counts as proven only after clean bot runs on a real setup.",
+      "curated": true,
+      "date": "2026-12-27",
+      "status": "merged-not-live-proven",
+      "title": "Calibrated dragging: same gesture, same movement on every nest"
+    },
+    {
       "badge": "Fixed",
       "body": "The front-page artwork no longer pushes your routines and Start below the bottom of the window on desktop: the whole picture still shows, sized so the controls stay in view. And when MonkeyBot Desktop is not running yet, the browser now says 50 runnable routines with the engine offline instead of looking like zero routines. Included in this build; it counts as proven only after it works on a real setup. Desktop page now scrolls past the hero so Fleet, Matrix and Vision are fully reachable, and Monkey MultiPlayer shows the same current build as MonkeyBot Home instead of a stale one. Included in this build; proven only after it works on the desktop screen.",
       "curated": true,
@@ -234,16 +242,6 @@
       "sha": "4c31df8",
       "status": "merged-not-live-proven",
       "title": "Self-Healing is now automatic"
-    },
-    {
-      "badge": "Improved",
-      "body": "Command deck on top, KPI cards, a success donut, per-routine bars, and health chips. Merged — not live-proven until it runs on a real setup.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 180,
-      "sha": "37e9a39",
-      "status": "merged-not-live-proven",
-      "title": "New top page with honest numbers"
     }
   ]
 }
