@@ -1165,6 +1165,7 @@ class DirectADBExecutor:
         context = {
             "run_id": run_id, "instance_id": instance_id,
             "routine_key": identity["routine_key"],
+            "identity": identity,
             "started_monotonic": self._clock(),
             "popup_count": 0, "dismissal_count": 0,
             "parked_popup_keys": set(),
@@ -1267,6 +1268,49 @@ class DirectADBExecutor:
                     "capture_full": _captures.get("full", 0)},
         )
         metadata = dict(kwargs.pop("metadata", None) or {})
+        # Evidence chain (Beard 2026-12-27): every verdict must name the
+        # execution path, objective, exact character/account, device and
+        # fresh-capture count it rests on. Identity was resolved at run
+        # start but dropped before the verdict, so stored runs could not
+        # prove which nest/account/device produced the evidence (and
+        # streaks pooled across nests). Missing links stay explicit
+        # None / complete=False -- never invented.
+        _identity = context.get("identity") or {}
+        _device = (getattr(self, "_active_devices", {}) or {}).get(instance_id)
+        _chain = {
+            "execution": {
+                "run_id": context.get("run_id"),
+                "routine_key": context.get("routine_key"),
+                "executor": metadata.get("executor"),
+                "attempt": _identity.get("attempt"),
+            },
+            "objective": {"routine_key": context.get("routine_key"),
+                          "productive_requirement": None,
+                          "productive_met": None},
+            "character": {
+                "account_id": _identity.get("account_id"),
+                "character_id": _identity.get("character_id"),
+                "character_name": _identity.get("character_name"),
+                "nest_id": _identity.get("nest_id"),
+            },
+            "device": {
+                "instance_id": instance_id or None,
+                "adb_serial": str(_device[1]) if _device else None,
+            },
+            "fresh_captures": {
+                "count": _captures.get("count", 0),
+                "fast": _captures.get("fast", 0),
+                "full": _captures.get("full", 0),
+                "vision_default_on": True,
+                "captured": bool(_captures.get("count", 0)),
+            },
+        }
+        _chain["complete"] = bool(
+            _chain["execution"]["executor"]
+            and _chain["character"]["character_name"]
+            and _chain["device"]["adb_serial"]
+            and _chain["fresh_captures"]["captured"])
+        metadata["evidence_chain"] = _chain
         try:
             from .run_verdict import build_verdict, clear_heartbeat, emit_verdict, heartbeat
             hb = heartbeat(instance_id) or {}
@@ -1276,6 +1320,11 @@ class DirectADBExecutor:
                 label=kwargs.get("failure_code") or metadata.get("label") or "ok",
                 duration_ms=duration_ms, result=metadata,
                 last_step=hb.get("step"))
+            _chain["objective"]["productive_requirement"] = verdict.get(
+                "productive_requirement")
+            _chain["objective"]["productive_met"] = verdict.get(
+                "productive_met")
+            verdict["evidence_chain"] = _chain
             metadata["verdict"] = verdict
             emit_verdict(verdict)
             clear_heartbeat(instance_id)
@@ -10509,6 +10558,14 @@ class DirectADBExecutor:
         if routine_key == "peanut":
             return self._execute_peanut(task, instance, options, stop_event, adb_path, adb_serial)
         if routine_key == "talents":
+            # Zero taps = prep failed/already-set with no proven change:
+            # honest neutral skip, never verified=True on zero actions
+            # (no streak credit; run_verdict already fails it closed).
+            if not talent_taps:
+                return {"executor":"windows_adb_talent_preset","verified":False,
+                        "taps":[],"skipped":True,"verified_skip":True,
+                        "reason":"talent_preset_no_verified_change",
+                        "talent_path":options.get("talent_path","Economy")}
             return {"executor":"windows_adb_talent_preset","verified":True,"taps":talent_taps,
                     "talent_path":options.get("talent_path","Economy")}
         if routine_key == "supply_caravan":
