@@ -17,6 +17,8 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request as URLRequest, urlopen
 
 HEARTBEAT_STALL_SECONDS = 45.0
 PROVEN_STREAK = 3
@@ -391,8 +393,9 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "streak_neutral": streak_neutral,
         "proven": counts_toward_proof and streak_after >= PROVEN_STREAK,
         "finished_at": datetime.now(timezone.utc).isoformat(),
-        "delivery": {"state": "not_configured" if not os.environ.get(
-            "MONKEYBOT_VERDICT_ENDPOINT") else "pending"},
+        "delivery": {"state": "pending"
+                     if _delivery_config()[0] is not None
+                     else "not_configured"},
     }
 
 
@@ -408,25 +411,303 @@ def verdict_line(v: dict) -> str:
             f"delivery={v['delivery']['state']}")
 
 
-def emit_verdict(v: dict, *, root: Path | None = None) -> dict:
-    """Log line + verdict JSON + outbox. Best-effort, never raises."""
+# --- Verdict delivery drain (Beard 2026-12-27) ---------------------------
+# Root cause fixed: the endpoint env only flipped state to "pending" and
+# nothing was ever sent. Delivery is now default-off and enrolled-only:
+# MONKEYBOT_VERDICT_ENDPOINT must name the allowlisted AccountMaster
+# receiver AND the enrolled Remote Fleet relay host credential must be
+# present (scan_delivery pattern); anything else is not_configured and
+# the drain is skipped entirely (no network, no delivery record, outbox
+# retained for a later enrolled drain). emit_verdict writes the local
+# JSON + outbox first, then drains oldest-first on a background thread
+# (cap 3 attempts, 2s per post, 429 stops) so a routine never blocks on
+# delivery. delivery=sent ONLY on a dict ack with ok=true, a non-empty
+# delivered list, and run_id exactly matching the verdict sent. One
+# lock (thread + lockfile) covers outbox append, drain, and compaction,
+# so concurrent drains/emits cannot double-send or lose an appended
+# verdict to compaction; acked run_ids are compacted out of the outbox
+# and recorded in delivery.jsonl, never resent.
+VERDICT_ENDPOINT_ALLOWLIST = frozenset({
+    "https://accountmaster.pages.dev/api/verdict-report",
+})
+_HOST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_DRAIN_CAP = 3
+_POST_TIMEOUT_SECONDS = 2.0
+_DRAIN_LOCK = threading.Lock()
+_drain_threads: list[threading.Thread] = []
+_drain_threads_lock = threading.Lock()
+
+
+def _endpoint_state() -> tuple[str | None, str | None]:
+    """(allowlisted endpoint, None) or (None, not_configured reason)."""
+    raw = os.environ.get("MONKEYBOT_VERDICT_ENDPOINT", "").strip()
+    if not raw:
+        return None, "endpoint_not_set"  # default-off, never implicit
+    if raw.casefold() in ("off", "none", "disabled"):
+        return None, "endpoint_disabled"
+    if not raw.startswith("https://"):
+        return None, "endpoint_not_https"
+    if raw not in VERDICT_ENDPOINT_ALLOWLIST:
+        return None, "endpoint_not_allowlisted"
+    return raw, None
+
+
+def _verdict_endpoint() -> str | None:
+    return _endpoint_state()[0]
+
+
+def _relay_credential() -> tuple[str, str] | None:
+    config = {}
+    path = Path(os.environ.get(
+        "MONKEY_BOT_REMOTE_CONFIG_PATH",
+        str(Path.home() / ".monkeybot" / "remote_relay.json")))
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        config = value if isinstance(value, dict) else {}
+    except (OSError, ValueError, TypeError):
+        config = {}
+    host_id = str(os.environ.get("MONKEY_BOT_REMOTE_HOST_ID")
+                  or config.get("host_id") or "").strip()
+    host_token = str(os.environ.get("MONKEY_BOT_REMOTE_HOST_TOKEN")
+                     or config.get("host_token") or "").strip()
+    if not _HOST_ID_RE.match(host_id) or len(host_token) < 32:
+        return None
+    return host_id, host_token
+
+
+def _delivery_config() -> tuple[str | None, tuple[str, str] | None,
+                                str | None]:
+    """(endpoint, credential, None) when enrolled, else a named reason."""
+    endpoint, reason = _endpoint_state()
+    if endpoint is None:
+        return None, None, reason
+    credential = _relay_credential()
+    if credential is None:
+        return None, None, "relay_credential_not_enrolled"
+    return endpoint, credential, None
+
+
+class _OutboxLock:
+    """Thread + lockfile lock over append/drain/compaction (no double-send)."""
+
+    def __init__(self, base: Path):
+        self.base = base
+        self.lock_path = base / ".drain.lock"
+        self.acquired_file = False
+
+    def __enter__(self):
+        _DRAIN_LOCK.acquire()
+        try:
+            self.base.mkdir(parents=True, exist_ok=True)
+            deadline = time.monotonic() + 10.0
+            while True:
+                try:
+                    fd = os.open(self.lock_path,
+                                 os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                    os.close(fd)
+                    self.acquired_file = True
+                    return self
+                except FileExistsError:
+                    try:
+                        stale = time.time() - self.lock_path.stat().st_mtime > 30
+                    except OSError:
+                        stale = False
+                    if stale:
+                        self.lock_path.unlink(missing_ok=True)
+                        continue
+                    if time.monotonic() >= deadline:
+                        return self  # thread lock held; file lock timed out
+                    time.sleep(0.05)
+        except BaseException:
+            _DRAIN_LOCK.release()
+            raise
+
+    def __exit__(self, *exc):
+        if self.acquired_file:
+            self.lock_path.unlink(missing_ok=True)
+            self.acquired_file = False
+        _DRAIN_LOCK.release()
+        return False
+
+
+def _post_verdict(endpoint, credential, verdict, opener) -> tuple[bool, str]:
+    payload = dict(verdict)
+    if payload.get("screenshot"):
+        payload["screenshot"] = re.split(r"[\\/]", str(payload["screenshot"]))[-1]
+    request = URLRequest(
+        endpoint,
+        data=json.dumps({"kind": "monkeybot-run-verdict",
+                         "verdict": payload}).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json",
+                 "X-Relay-Host-Id": credential[0],
+                 "X-Relay-Host-Token": credential[1],
+                 "User-Agent": "monkeybot-desktop-verdict"})
+    try:
+        with opener(request, timeout=_POST_TIMEOUT_SECONDS) as response:
+            ack = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        return False, f"http_{exc.code}"
+    except (URLError, TimeoutError, ValueError, OSError) as exc:
+        return False, f"unreachable:{type(exc).__name__}"
+    if not isinstance(ack, dict):
+        return False, "ack_malformed"
+    if ack.get("run_id") != verdict.get("run_id"):
+        return False, "ack_mismatch"  # ack is bound to the run_id sent
+    if ack.get("ok") is not True:
+        return False, "ack_not_ok"
+    delivered = ack.get("delivered")
+    if not isinstance(delivered, (list, tuple)) or not delivered:
+        return False, "ack_malformed"
+    return True, ""
+
+
+def drain_outbox(base: Path, *, opener=None) -> dict:
+    """Send unacked outbox verdicts oldest-first. Returns run_id->delivery.
+
+    Skipped entirely ({}; no network, no delivery record, outbox kept)
+    unless the allowlisted endpoint and enrolled credential are present.
+    """
+    opener = opener or urlopen
+    endpoint, credential, _reason = _delivery_config()
+    if endpoint is None or credential is None:
+        return {}
+    with _OutboxLock(base):
+        outbox = base / "outbox.jsonl"
+        try:
+            lines = outbox.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return {}
+        acked = set()
+        try:
+            for line in (base / "delivery.jsonl").read_text(
+                    encoding="utf-8").splitlines():
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("state") == "sent" \
+                        and rec.get("run_id"):
+                    acked.add(str(rec["run_id"]))
+        except OSError:
+            pass
+        results: dict[str, dict] = {}
+        retained: list[str] = []
+        seen = set()
+        attempts = 0
+        stopped = False
+        for line in lines:
+            try:
+                verdict = json.loads(line)
+            except ValueError:
+                continue  # malformed line: compacted out, never sent
+            if not isinstance(verdict, dict):
+                continue
+            run_id = str(verdict.get("run_id") or "")
+            if not run_id or run_id in acked or run_id in seen:
+                continue  # acked/duplicate: compacted out, never resent
+            seen.add(run_id)
+            if stopped or attempts >= _DRAIN_CAP:
+                retained.append(line)
+                continue
+            attempts += 1
+            ok, reason = _post_verdict(endpoint, credential, verdict, opener)
+            delivery = ({"state": "sent"} if ok
+                        else {"state": "failed", "reason": reason})
+            results[run_id] = delivery
+            try:
+                with (base / "delivery.jsonl").open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({
+                        "run_id": run_id, **delivery,
+                        "at": datetime.now(timezone.utc).isoformat()}) + "\n")
+            except OSError:
+                pass
+            if ok:
+                acked.add(run_id)  # compacted out below
+            else:
+                retained.append(line)  # failed: retry on a later drain
+            if reason == "http_429":
+                stopped = True  # rate limited: stop, retry next drain
+        # Compaction under the same lock: atomic replace, acked and
+        # duplicate/malformed lines gone, unacked verdicts retained.
+        try:
+            tmp = base / "outbox.jsonl.tmp"
+            tmp.write_text("".join(line + "\n" for line in retained),
+                           encoding="utf-8")
+            os.replace(tmp, outbox)
+        except OSError:
+            pass
+        return results
+
+
+def join_drain_threads(timeout: float | None = None) -> bool:
+    """Join background drain threads; True when none are still running."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        with _drain_threads_lock:
+            threads = [t for t in _drain_threads if t.is_alive()]
+            _drain_threads[:] = threads
+        if not threads:
+            return True
+        for thread in threads:
+            wait = None if deadline is None else max(
+                0.0, deadline - time.monotonic())
+            thread.join(wait)
+            if deadline is not None and time.monotonic() >= deadline:
+                return not any(t.is_alive() for t in threads)
+
+
+def emit_verdict(v: dict, *, root: Path | None = None, opener=None,
+                 async_drain: bool = True) -> dict:
+    """Local JSON + outbox first, then drain delivery (background thread
+    by default, cap 3 / 2s posts) and log the verdict line with its
+    honest delivery state at emit time. Best-effort, never raises.
+    The stored verdict JSON is updated to the final delivery state by
+    the drain thread. async_drain=False drains inline (tests/callers
+    that need the final state synchronously)."""
+    base = (root or Path(__file__).resolve().parents[1]) / "logs" / "verdicts"
+    endpoint, credential, reason = _delivery_config()
+    if endpoint is None or credential is None:
+        v["delivery"] = {"state": "not_configured", "reason": reason}
+    else:
+        v["delivery"] = {"state": "pending"}
+    name = re.sub(r"[^A-Za-z0-9_.-]", "_", v["run_id"] or "run")
+    try:
+        payload = json.dumps(v, indent=2)
+        v["sha256"] = hashlib.sha256(payload.encode()).hexdigest()
+        with _OutboxLock(base):
+            (base / f"{name}.json").write_text(
+                json.dumps(v, indent=2), encoding="utf-8")
+            with (base / "outbox.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(v) + "\n")
+    except Exception:
+        pass
+
+    def _drain_and_record() -> None:
+        try:
+            results = drain_outbox(base, opener=opener)
+            if v["run_id"] in results:
+                v["delivery"] = results[v["run_id"]]
+                (base / f"{name}.json").write_text(
+                    json.dumps(v, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    if endpoint is not None and credential is not None:
+        if async_drain:
+            thread = threading.Thread(
+                target=_drain_and_record, name="verdict-drain", daemon=True)
+            with _drain_threads_lock:
+                _drain_threads.append(thread)
+            thread.start()
+        else:
+            _drain_and_record()
     try:
         from .execution_logs import record_execution_log
         record_execution_log(
             v["instance_id"] or None, "Run Verdict",
             "SUCCESS" if v["verdict"] == "pass" else "ERROR",
             verdict_line(v))
-    except Exception:
-        pass
-    try:
-        base = (root or Path(__file__).resolve().parents[1]) / "logs" / "verdicts"
-        base.mkdir(parents=True, exist_ok=True)
-        name = re.sub(r"[^A-Za-z0-9_.-]", "_", v["run_id"] or "run")
-        payload = json.dumps(v, indent=2)
-        v["sha256"] = hashlib.sha256(payload.encode()).hexdigest()
-        (base / f"{name}.json").write_text(payload, encoding="utf-8")
-        with (base / "outbox.jsonl").open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(v) + "\n")
     except Exception:
         pass
     return v

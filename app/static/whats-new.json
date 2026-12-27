@@ -112,6 +112,14 @@
   "monkeybot": [
     {
       "badge": "Fixed",
+      "body": "Every routine run now reports its pass or fail verdict out of the desktop when verdict delivery is enrolled, and only counts as delivered when the receiving side confirms that exact run arrived. Delivery stays off until it is enrolled, queued verdicts from an outage send on the next run, and nothing counts as proven until a routine passes clean three times in a row. Included in this build; proven only after a live run shows the delivery confirmed.",
+      "curated": true,
+      "date": "2026-12-27",
+      "status": "merged-not-live-proven",
+      "title": "Verdicts actually deliver, confirmed by name"
+    },
+    {
+      "badge": "Fixed",
       "body": "Fleet scanning no longer polls every emulator's own ADB tool: mismatched tools were killing each other's connection server every few seconds, so a running nest could vanish mid-scan. MonkeyBot now asks its one canonical ADB tool once. Included in this build; it counts as proven only after it works on a real setup.",
       "curated": true,
       "date": "2026-12-27",
@@ -179,16 +187,6 @@
       "sha": "490eb76",
       "status": "merged-not-live-proven",
       "title": "New front page"
-    },
-    {
-      "badge": "New",
-      "body": "New updates appear here automatically — in plain language, newest first. Included in this build. It counts as proven only after it works on a real setup.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 197,
-      "sha": "de2ff25",
-      "status": "merged-not-live-proven",
-      "title": "What's New keeps itself updated"
     },
     {
       "badge": "New",
