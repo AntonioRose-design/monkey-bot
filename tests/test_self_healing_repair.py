@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.self_healing_repair import read_self_heal_audit, repair_adb_target
+from app.self_healing_repair import _resolve_adb, read_self_heal_audit, repair_adb_target
 
 
 class SelfHealingAdbTests(unittest.TestCase):
@@ -95,6 +95,19 @@ class SelfHealingAdbTests(unittest.TestCase):
             self.assertEqual(len(data["records"]), 500)
             latest = read_self_heal_audit(1, audit_file=path)[0]
             self.assertTrue(latest["success"])
+
+
+    def test_resolve_adb_prefers_canonical_over_path_and_override(self):
+        # Audit: the 60s self-heal probe must never use a PATH or
+        # override adb that differs from the canonical binary.
+        with patch("app.emulator_scanner.find_monkeybot_adb",
+                   return_value=r"C:\LDPlayer\LDPlayer9\adb.exe"), \
+             patch("app.self_healing_repair.shutil.which",
+                   return_value=r"C:\platform-tools\adb.exe"):
+            self.assertEqual(
+                _resolve_adb(r"C:\platform-tools\adb.exe"),
+                r"C:\LDPlayer\LDPlayer9\adb.exe",
+            )
 
 
 if __name__ == "__main__":

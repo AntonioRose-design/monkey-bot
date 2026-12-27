@@ -56,8 +56,11 @@ class LinuxEmulatorScannerTests(unittest.TestCase):
         self.assertEqual(len({record["discovery_key"] for record in records}), len(records))
 
     def test_connect_adb_device_validates_endpoint_and_uses_argument_vector(self):
+        # Canonical binary first: the old Linux/PATH-only resolution
+        # could pick a second adb client that kills the shared-port
+        # server, so connect must go through find_monkeybot_adb.
         with patch("app.emulator_scanner.LINUX_HOST", True), \
-             patch("app.emulator_scanner._linux_adb_path", return_value="/usr/bin/adb"), \
+             patch("app.emulator_scanner.find_monkeybot_adb", return_value="/usr/bin/adb"), \
              patch("app.emulator_scanner._run_with_status", return_value=("connected to 192.168.1.10:5555", True)) as run:
             output = connect_adb_device("192.168.1.10:5555")
         self.assertIn("connected", output)
