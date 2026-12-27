@@ -29,6 +29,18 @@ _AUDIT_LOCK = threading.RLock()
 
 
 def _resolve_adb(explicit: str | None = None) -> str:
+    # Canonical binary first, always: a PATH/explicit adb with a
+    # different server version kills the canonical shared-port (5037)
+    # server on every self-heal probe (60s loop).  An explicit or
+    # MONKEY_BOT_ADB_PATH override is honored only when no canonical
+    # binary resolves; there is no PATH-only resolution.
+    try:
+        from .emulator_scanner import find_monkeybot_adb
+        canonical = find_monkeybot_adb()
+    except Exception:
+        canonical = None
+    if canonical:
+        return canonical
     configured = (explicit or os.getenv("MONKEY_BOT_ADB_PATH") or "").strip()
     if configured:
         candidate = Path(configured).expanduser()
@@ -42,10 +54,7 @@ def _resolve_adb(explicit: str | None = None) -> str:
         if candidate.parent == Path("."):
             return configured
         raise FileNotFoundError("Configured ADB binary was not found. Check MONKEY_BOT_ADB_PATH.")
-    located = shutil.which("adb") or shutil.which("adb.exe")
-    if located:
-        return located
-    raise FileNotFoundError("ADB is not available on PATH. Set MONKEY_BOT_ADB_PATH to the trusted local platform-tools binary.")
+    raise FileNotFoundError("No canonical ADB binary resolved. Set MONKEY_BOT_ADB_PATH to the trusted local platform-tools binary.")
 
 
 def _valid_serial(serial: str) -> str:
