@@ -50,7 +50,7 @@ TIER_RANK = {name: rank for rank, name in enumerate(TIER_ORDER)}
 _STANDARD_ENTITLEMENTS = {
     "core_routines", "daily_login_rewards", "scan_characters", "mail",
     "daily_quest", "auto_farming", "auto_train_troop",
-    "smart_resource_management", "event_automation", "background_operation",
+    "smart_resource_management", "background_operation",
     "priority_updates",
     # Safety floor: basic shield protection is in every tier, even though
     # the flyer lists "auto shield & defense" under Elite. An expired or
@@ -60,13 +60,14 @@ _STANDARD_ENTITLEMENTS = {
     "auto_shield_defense",
 }
 _ELITE_ENTITLEMENTS = _STANDARD_ENTITLEMENTS | {
-    "advanced_routines", "deep_resource_scanning", "smart_alliance_support",
+    # event_center_sweep + alliance_tasks/hub map to ELITE in ROUTINE_TIERS.
+    "advanced_routines", "event_automation", "smart_alliance_support",
     "faster_execution", "exclusive_features",
 }
 _VIP_ENTITLEMENTS = _ELITE_ENTITLEMENTS | {
-    # Legacy entitlement key kept for compatibility; the honest display
-    # copy is "50 routines" (see ROUTINE_COUNT_DISCREPANCY).
-    "50_plus_routines", "ultimate_auto_farming", "advanced_battle_support",
+    # deep_tally_scan + alliance_support map to LEGENDARY_VIP in ROUTINE_TIERS.
+    "all_50_routines", "deep_resource_scanning",
+    "ultimate_auto_farming", "advanced_battle_support",
     "vip_priority_support", "early_access", "exclusive_vip_rewards",
 }
 
@@ -87,7 +88,7 @@ TIER_PROFILES = {
             "Auto farming",
             "Auto train troop",
             "Smart resource management",
-            "Event automation",
+            "Shield protection (never paywalled)",
             "24/7 background operation",
             "Priority updates",
         ],
@@ -104,18 +105,16 @@ TIER_PROFILES = {
         "flyer_features": [
             "Everything in Basic",
             "Advanced routines",
-            "Deep resource scanning",
-            "Auto shield & defense",
+            "Event automation",
             "Smart alliance support",
             "Faster execution",
             "Exclusive features",
         ],
         "readiness": (
-            "Deep resource scanning (Deep Tally) and smart alliance "
-            "support exist as routines. Basic shield protection is never "
-            "paywalled, so Elite needs advanced defense automation to "
-            "honestly claim that line. Tier-based faster execution is not "
-            "implemented."
+            "Event automation (Event Center sweep, 8 named events "
+            "scan-only) and smart alliance support (Alliance Tasks/Hub) "
+            "map to Elite. Shield protection is Basic and never "
+            "paywalled. Tier-based faster execution is not implemented."
         ),
     },
     "LEGENDARY_VIP": {
@@ -124,6 +123,7 @@ TIER_PROFILES = {
         "flyer_features": [
             "Everything in Elite",
             "All 50 routines",
+            "Deep resource scanning (Deep Tally)",
             "Ultimate auto farming",
             "Advanced battle support",
             "VIP priority support",
@@ -202,11 +202,10 @@ ROUTINE_TIERS = {
     "event_center_sweep": "ELITE",
     "supply_caravan": "STANDARD",
     "beast_den": "LEGENDARY_VIP",
-    # Elite (17 more; 44 cumulative: growth, events, alliance)
-    "deep_tally_scan": "LEGENDARY_VIP",
-    "alliance_support": "LEGENDARY_VIP",
     "alliance_tasks": "ELITE",
     # Legendary VIP (6 more; 50 cumulative: deep scan, rallies, battle)
+    "deep_tally_scan": "LEGENDARY_VIP",
+    "alliance_support": "LEGENDARY_VIP",
     "host_rally": "LEGENDARY_VIP",
     "join_rally": "LEGENDARY_VIP",
 }

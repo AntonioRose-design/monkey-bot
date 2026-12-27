@@ -111,6 +111,14 @@
   ],
   "monkeybot": [
     {
+      "badge": "Fixed",
+      "body": "Membership tier features now match the routine tier map (27/44/50): event automation is Elite and Deep Tally scanning is Legendary VIP. Dead routine toggles that never reached an executor are removed, Mail options now match what Mail actually claims, the Event Center card names its 8 scan-only events, and the Bazaar caravan card says to set the Main Nest first. Included in this build; it counts as proven only after it works on a real setup.",
+      "curated": true,
+      "date": "2026-12-27",
+      "status": "merged-not-live-proven",
+      "title": "Tier features and routine toggles tell the truth"
+    },
+    {
       "badge": "Improved",
       "body": "Map panning and menu scrolling now use calibrated dragging: the drag distance and speed are worked out from your screen size, so the same gesture moves the same amount on every nest instead of flinging further on bigger screens, and a drag that cannot be measured safely stops instead of tapping. Included in this build; it counts as proven only after clean bot runs on a real setup.",
       "curated": true,
@@ -211,16 +219,6 @@
       "sha": "963cf6f",
       "status": "merged-not-live-proven",
       "title": "Cleaner top bar"
-    },
-    {
-      "badge": "Improved",
-      "body": "MonkeyBot is amber, Monkey Emulator is violet — each world has its own colour. Included in this build. It counts as proven only after it works on a real setup.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 188,
-      "sha": "46aa37e",
-      "status": "merged-not-live-proven",
-      "title": "New look for each world"
     },
     {
       "badge": "New",
