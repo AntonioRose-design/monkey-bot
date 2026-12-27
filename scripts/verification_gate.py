@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enforceable verification gate (Beard, 2026-12-25).
 
-One gate, five checks, exit 1 blocks merge when wired as a REQUIRED
+One gate, eight checks, exit 1 blocks merge when wired as a REQUIRED
 status check. Stdlib only, no network, deterministic.
 
   1. duplicate-nav    singleton nav labels + alias groups (Build ==
@@ -49,19 +49,113 @@ status check. Stdlib only, no network, deterministic.
                       that file is a real UI change and still needs
                       evidence; broken-styles and every other check
                       still scan both files as before.
+  8. stale_base       no stale base, ever: merge-base(PR head,
+                      current main) must equal current main, i.e. the
+                      PR head must contain the current main tip --
+                      or the merge must advance the base to the head
+                      exactly (sync shape, below). A branch cut from
+                      an older main FAILS named stale_base until
+                      recut/rebased onto current main; unresolvable
+                      base/head or no merge-base fails closed.
+                      Sync exemption, exact shape only: the one
+                      cross-repo main-to-main sync (head repo
+                      AntonioRose-design/monkey-bot branch main,
+                      base repo monkey1923/monkey-bot branch main)
+                      diverges from its base by the target's own
+                      prior sync merge commits, so merge-base !=
+                      base tip forever and a tip-containment-only
+                      rule deadlocks every sync after the first.
+                      It passes only when ALL hold: the workflow
+                      passes the sync flag/context (GATE_* env from
+                      the workflow, or the Actions event payload
+                      when the workflow predates the flag; a PR
+                      label never counts), the gate verifies the
+                      flag against the exact head/base repo+branch
+                      facts instead of trusting it, the merge-base
+                      (last-synced ancestor) is in both the head
+                      and base chains, the head advances strictly
+                      past that last-synced ancestor (staleness is
+                      judged against last-synced, not the base
+                      tip), and merging head into base is clean and
+                      yields exactly head's tree. Fake sync label,
+                      fork head, wrong branch/repo, old head, a
+                      stale feature PR, target-only content, or a
+                      conflicting merge all FAIL stale_base.
+                      The data-only What's New
+                      carve-out is screenshot-evidence only and
+                      never exempts a stale base. The pull_request
+                      checkout HEAD is GitHub's merge commit, which
+                      already contains main and would hide staleness,
+                      so with no explicit --head the gate derives
+                      the PR head as the merge commit's non-base
+                      parent; CI may also pass --head explicitly.
+                      Main moving after the gate runs is caught only
+                      by a rerun / strict up-to-date branch rule.
 
 Usage:
   verification_gate.py --root . --config verification-gate.json
   verification_gate.py --root . --config cfg.json --base origin/main
+  verification_gate.py --root . --config cfg.json --base <main-sha> --head <pr-head-sha>
 Exit: 0 pass, 1 fail (block merge), 2 config/usage error (also block).
 """
 from __future__ import annotations
-import argparse, ast, hashlib, json, re, subprocess, sys
+import argparse, ast, hashlib, json, os, re, subprocess, sys
 from collections import Counter
 from pathlib import Path, PurePosixPath
 
 SURFACE_EXT = {".html", ".jsx", ".tsx", ".js", ".mjs"}
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "dist", "build"}
+
+# The single exempt sync shape. Repo identifiers, not display names:
+# staleness for this PR is judged against the last-synced ancestor
+# (merge-base), never the base tip, which carries prior sync merges.
+SYNC_HEAD_REPO = "AntonioRose-design/monkey-bot"
+SYNC_BASE_REPO = "monkey1923/monkey-bot"
+SYNC_BRANCH = "main"
+
+
+def sync_context_from_env(env=None):
+    """Workflow-passed sync flag + repo/branch facts, or None.
+
+    Preferred: GATE_* env set by the verification-gate workflow from
+    the Actions context. Fallback: the Actions event payload itself
+    (GITHUB_EVENT_PATH + GITHUB_REPOSITORY), so a sync PR whose
+    workflow predates the flag still carries runner-supplied facts.
+    Either way the caller verifies every fact; PR labels are never
+    read, so a fake "sync" label cannot manufacture an exemption.
+    """
+    env = os.environ if env is None else env
+    if any(k in env for k in ("GATE_SYNC_EXEMPTION", "GATE_HEAD_REPO",
+                              "GATE_HEAD_REF", "GATE_BASE_REPO",
+                              "GATE_BASE_REF")):
+        return {
+            "flag": str(env.get("GATE_SYNC_EXEMPTION", "")).lower()
+                    in ("true", "1", "yes"),
+            "head_repo": env.get("GATE_HEAD_REPO") or None,
+            "head_ref": env.get("GATE_HEAD_REF") or None,
+            "base_repo": env.get("GATE_BASE_REPO") or None,
+            "base_ref": env.get("GATE_BASE_REF") or None,
+        }
+    event_path = env.get("GITHUB_EVENT_PATH")
+    if event_path:
+        try:
+            with open(event_path, encoding="utf-8") as fh:
+                pr = json.load(fh).get("pull_request") or {}
+            head, base = pr.get("head") or {}, pr.get("base") or {}
+            return {
+                # Runner context present; facts verified by caller.
+                "flag": True,
+                "head_repo": (head.get("repo") or {}).get("full_name"),
+                "head_ref": head.get("ref"),
+                "base_repo": (base.get("repo") or {}).get("full_name")
+                             or env.get("GITHUB_REPOSITORY"),
+                "base_ref": base.get("ref"),
+            }
+        except Exception:
+            return {"flag": False, "head_repo": None, "head_ref": None,
+                    "base_repo": None, "base_ref": None}
+    return None
+
 DEFAULTS = {
     "universe": "monkeybot",
     "surface_globs": ["app/static/*.html", "src/**/*.{jsx,tsx,js}", "public/**/*.html", "*.html"],
@@ -739,19 +833,172 @@ class Gate:
             + (f", data-only exempted {sorted(exempted)}" if exempted
                else ""))
 
-    def run(self, base=None):
+
+    # 8 stale base ----------------------------------------------------
+    def check_stale_base(self, base=None, head=None, sync=None):
+        """No stale base: PR head must contain the current main tip.
+
+        base is the current main head (CI: pull_request.base.sha);
+        head is the PR head (CI: pull_request.head.sha, NOT the
+        merge-commit checkout HEAD). Pass iff
+        merge-base(head, base) == base, or the exact sync exemption:
+        workflow flag/context present AND verified head
+        AntonioRose-design/monkey-bot:main into base
+        monkey1923/monkey-bot:main, merge-base (last-synced
+        ancestor) in both chains, head strictly past it, and the
+        merge clean landing exactly on head's tree. The flag alone
+        is never trusted and labels never count. Anything
+        unprovable fails closed. No carve-out: data-only What's New
+        changes are exempt from screenshot evidence only, never
+        from this. sync=None reads the workflow context from env;
+        pass sync={} for no context (tests, manual runs).
+        """
+        if not base:
+            self.notes.append("stale_base: no --base, check not run "
+                              "(CI passes the current main SHA)")
+            return
+        head_explicit = head is not None
+        head = head or "HEAD"
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.root), *args],
+                                  capture_output=True, text=True,
+                                  timeout=30)
+        resolved = {}
+        for label, ref in (("base/main", base), ("head", head)):
+            r = git("rev-parse", "--verify", f"{ref}^{{commit}}")
+            sha = r.stdout.strip()
+            if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", sha):
+                self.fail("stale_base",
+                          f"{label} {ref!r} unresolvable "
+                          f"({r.stderr.strip()[:120]}); freshness "
+                          f"unprovable = blocked, recut onto current main")
+                return
+            resolved[label] = sha
+        base_sha, head_sha = resolved["base/main"], resolved["head"]
+        if not head_explicit:
+            # pull_request checkout: HEAD is GitHub's merge commit
+            # (parents: base tip, PR head) and already contains main,
+            # so checking HEAD itself would hide a stale branch.
+            # Derive the real PR head as the non-base parent.
+            r = git("rev-list", "--parents", "-n", "1", head_sha)
+            parents = r.stdout.split()[1:] if r.returncode == 0 else []
+            if len(parents) >= 2 and base_sha in parents:
+                head_sha = next(x for x in parents if x != base_sha)
+                self.notes.append(
+                    f"stale_base: merge-commit checkout, PR head "
+                    f"derived as non-base parent {head_sha[:12]}")
+        r = git("merge-base", head_sha, base_sha)
+        merge_base = r.stdout.strip()
+        if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}",
+                                                 merge_base):
+            self.fail("stale_base",
+                      f"no merge-base between head {head_sha[:12]} and "
+                      f"current main {base_sha[:12]}; freshness "
+                      f"unprovable = blocked, recut onto current main")
+            return
+        if merge_base == base_sha:
+            self.notes.append(f"stale_base: merge-base == current main "
+                              f"{base_sha[:12]}, head is current")
+            return
+        # Exact sync exemption. Base diverged from head only by its
+        # prior sync merge commits, so merge-base (last-synced
+        # ancestor) != base tip and tip-containment would deadlock
+        # every sync after the first. Pass only the one verified
+        # shape; every deviation is a named stale_base failure.
+        if sync is None:
+            sync = sync_context_from_env()
+        sync = sync or {}
+        reasons = []
+        if not sync.get("flag"):
+            reasons.append("no workflow sync flag/context")
+        if sync.get("head_repo") != SYNC_HEAD_REPO:
+            reasons.append(f"head repo {sync.get('head_repo')!r} != "
+                           f"{SYNC_HEAD_REPO!r}")
+        if sync.get("head_ref") != SYNC_BRANCH:
+            reasons.append(f"head branch {sync.get('head_ref')!r} "
+                           f"!= 'main'")
+        if sync.get("base_repo") != SYNC_BASE_REPO:
+            reasons.append(f"base repo {sync.get('base_repo')!r} != "
+                           f"{SYNC_BASE_REPO!r}")
+        if sync.get("base_ref") != SYNC_BRANCH:
+            reasons.append(f"base branch {sync.get('base_ref')!r} "
+                           f"!= 'main'")
+        for label, sha in (("head", head_sha), ("base", base_sha)):
+            r = git("merge-base", "--is-ancestor", merge_base, sha)
+            if r.returncode != 0:
+                reasons.append(f"last-synced {merge_base[:12]} not "
+                               f"in {label} chain")
+        if merge_base == head_sha:
+            reasons.append("head does not advance past last-synced "
+                           f"{merge_base[:12]} (old head)")
+        r = git("rev-parse", "--verify", f"{head_sha}^{{tree}}")
+        head_tree = r.stdout.strip()
+        if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}",
+                                                 head_tree):
+            reasons.append(f"head {head_sha[:12]} tree unresolvable")
+            merge_tree = ""
+        else:
+            r = git("merge-tree", "--write-tree", "--no-messages",
+                    f"--merge-base={merge_base}", head_sha, base_sha)
+            merge_tree = (r.stdout.splitlines() or [""])[0].strip()
+            if r.returncode == 1:
+                reasons.append("merge conflicts with base")
+            elif r.returncode != 0:
+                reasons.append("merge-tree unprovable "
+                               f"(exit {r.returncode}: "
+                               f"{r.stderr.strip()[:120]})")
+            elif merge_tree != head_tree:
+                reasons.append("merge tree != head tree: base "
+                               "content is not in head")
+        if not reasons:
+            self.notes.append(
+                f"stale_base: sync exemption verified "
+                f"{SYNC_HEAD_REPO}:main -> {SYNC_BASE_REPO}:main, "
+                f"last-synced {merge_base[:12]} in both chains, "
+                f"head {head_sha[:12]} advances past it, merge "
+                f"lands exactly on head tree; base {base_sha[:12]} "
+                f"advances to head")
+            return
+        self.fail("stale_base",
+                  f"merge-base {merge_base[:12]} != current main "
+                  f"{base_sha[:12]} and sync exemption not verified "
+                  f"({'; '.join(reasons)}): PR head "
+                  f"{head_sha[:12]} was cut from a stale base; "
+                  f"recut/rebase onto current main {base_sha[:12]} "
+                  f"before merge (no stale base, no exceptions)")
+
+    def run(self, base=None, head=None, sync=None):
         self.check_duplicate_nav(); self.check_old_styles()
         self.check_clean_replace(base); self.check_parity_stamp()
         self.check_routine_isolation(); self.check_whats_new_fresh()
         self.check_broken_styles(base)
+        self.check_stale_base(base, head, sync)
         return self.fails
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=".")
     ap.add_argument("--config", default="verification-gate.json")
-    ap.add_argument("--base", default=None, help="git base ref for diff clean-replace check")
+    ap.add_argument("--base", default=None, help="current main SHA/ref: diff base and stale_base target")
+    ap.add_argument("--head", default=None, help="PR head SHA (default HEAD; CI must pass pull_request.head.sha, not the merge commit)")
+    ap.add_argument("--sync-exemption", nargs="?", const="true",
+                    default=None,
+                    help="workflow sync flag (true/false); verified "
+                         "against --head-repo/--head-ref/--base-repo/"
+                         "--base-ref, never trusted alone")
+    ap.add_argument("--head-repo", default=None)
+    ap.add_argument("--head-ref", default=None)
+    ap.add_argument("--base-repo", default=None)
+    ap.add_argument("--base-ref", default=None)
     a = ap.parse_args(argv)
+    sync = None
+    if any(v is not None for v in (a.sync_exemption, a.head_repo,
+                                   a.head_ref, a.base_repo,
+                                   a.base_ref)):
+        sync = {"flag": str(a.sync_exemption).lower()
+                        in ("true", "1", "yes"),
+                "head_repo": a.head_repo, "head_ref": a.head_ref,
+                "base_repo": a.base_repo, "base_ref": a.base_ref}
     root = Path(a.root).resolve()
     cfg = dict(DEFAULTS)
     cp = Path(a.config)
@@ -764,13 +1011,13 @@ def main(argv=None):
         print(f"::error::verification-gate config missing: {cp} (gate is not optional)")
         return 2
     gate = Gate(root, cfg)
-    fails = gate.run(a.base)
+    fails = gate.run(a.base, a.head, sync)
     for n in gate.notes: print(f"note: {n}")
     if fails:
         print(f"VERIFICATION GATE: FAIL ({len(fails)}) - merge blocked")
         for f in fails: print(f"::error::{f}")
         return 1
-    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation, whats-new-fresh, broken-styles, screenshot-evidence")
+    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation, whats-new-fresh, broken-styles, screenshot-evidence, stale_base")
     return 0
 
 if __name__ == "__main__":
