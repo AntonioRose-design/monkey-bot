@@ -288,14 +288,14 @@ class AutomationTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             safe_options("gather_resources", {"resource_food_enabled": False, "resource_leaf_enabled": False,
                                              "resource_water_enabled": False, "resource_fungus_enabled": False})
-        mantis = safe_options("mantis_gathering", {"min_mantis_level": 3, "max_mantis_level": 8, "max_marches": 4})
-        self.assertEqual((mantis["min_mantis_level"], mantis["max_mantis_level"], mantis["max_marches"]), (3, 8, 4))
-        with self.assertRaises(HTTPException):
-            safe_options("mantis_gathering", {"min_mantis_level": 9, "max_mantis_level": 8})
+        # Retired dead options (level range / prefer-empty) are dropped
+        # from stored profiles, never re-exposed (2026-12-27 inventory).
+        mantis = safe_options("mantis_gathering", {"min_mantis_level": 3, "max_mantis_level": 8, "max_marches": 4, "prefer_empty_tiles": False})
+        self.assertEqual(mantis["max_marches"], 4)
+        for retired in ("min_mantis_level", "max_mantis_level", "prefer_empty_tiles"):
+            self.assertNotIn(retired, mantis)
         with self.assertRaises(HTTPException):
             safe_options("mantis_gathering", {"max_marches": 0})
-        with self.assertRaises(HTTPException):
-            safe_options("mantis_gathering", {"prefer_empty_tiles": False})
         hunt = safe_options("hunt_predator", {"predator_level": 50, "max_marches": 5, "stamina_reserve_floor": 100})
         self.assertEqual((hunt["predator_level"], hunt["max_marches"], hunt["stamina_reserve_floor"]), (50, 5, 100))
         with self.assertRaises(HTTPException):
@@ -336,7 +336,7 @@ class AutomationTests(unittest.TestCase):
     def test_event_center_exposes_seven_independent_matrix_toggles_and_keeps_beast_den(self):
         profile = self.client.get("/api/nests/nest-1/routines", headers=self.headers).json()
         event = next(item for item in profile["routines"] if item["routine_key"] == "event_center_sweep")
-        self.assertEqual(event["label"], "Regular & Holiday Events (Event Center)")
+        self.assertEqual(event["label"], "Regular & Holiday Events (Event Center — 8 scan-only)")
         self.assertEqual(event["group"], "Regular & Holiday Events")
         defaults = safe_options("event_center_sweep", {})
         toggles = (
@@ -376,7 +376,7 @@ class AutomationTests(unittest.TestCase):
 
         odyssey = safe_options("evolution_cave_odyssey", {})
         self.assertTrue(odyssey["auto_mode"])
-        self.assertEqual(odyssey["odyssey_stamina_cap"], 26)
+        self.assertNotIn("odyssey_stamina_cap", odyssey)  # retired dead option
         self.assertTrue(odyssey["claim_odyssey_reward_chest"])
         self.assertTrue(odyssey["never_quick_complete"])
         self.assertTrue(odyssey["block_svip_card"])
@@ -385,7 +385,6 @@ class AutomationTests(unittest.TestCase):
             {"claim_odyssey_reward_chest": False},
             {"never_quick_complete": False},
             {"block_svip_card": False},
-            {"odyssey_stamina_cap": 25},
         ):
             with self.subTest(unsafe=unsafe), self.assertRaises(HTTPException):
                 safe_options("evolution_cave_odyssey", unsafe)
@@ -474,7 +473,7 @@ class AutomationTests(unittest.TestCase):
         )
 
         hatch = safe_options("hatch_special_ants", {"hatch_tier": "Superior"})
-        self.assertEqual(hatch["hatch_tier"], "Superior")
+        self.assertNotIn("hatch_tier", hatch)  # retired dead option, dropped
         daisy = safe_options("daisy", {"daisy_resource": "Fungi"})
         self.assertEqual(daisy["daisy_resource"], "Fungi")
         talents = safe_options("talents", {"talent_path": "Combat"})
@@ -492,7 +491,6 @@ class AutomationTests(unittest.TestCase):
             ("train_ants", {"ranged_barracks_tier": "T0"}),
             ("train_ants", {"haste_barracks_enabled": "yes"}),
             ("train_ants", {"troop_type": "Magic"}),
-            ("hatch_special_ants", {"hatch_tier": "Elite"}),
             ("daisy", {"daisy_resource": "Gold"}),
             ("talents", {"talent_path": "Premium"}),
             ("gather_resources", {"preferred_tile_level": 8}),

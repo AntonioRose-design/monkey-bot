@@ -112,6 +112,14 @@
   "monkeybot": [
     {
       "badge": "Fixed",
+      "body": "Membership tier features now match the routine tier map (27/44/50): event automation is Elite and Deep Tally scanning is Legendary VIP. Dead routine toggles that never reached an executor are removed, Mail options now match what Mail actually claims, the Event Center card names its 8 scan-only events, and the Bazaar caravan card says to set the Main Nest first. Included in this build; it counts as proven only after it works on a real setup.",
+      "curated": true,
+      "date": "2026-12-27",
+      "status": "merged-not-live-proven",
+      "title": "Tier features and routine toggles tell the truth"
+    },
+    {
+      "badge": "Fixed",
       "body": "Every routine run now reports its pass or fail verdict out of the desktop when verdict delivery is enrolled, and only counts as delivered when the receiving side confirms that exact run arrived. Delivery stays off until it is enrolled, queued verdicts from an outage send on the next run, and nothing counts as proven until a routine passes clean three times in a row. Included in this build; proven only after a live run shows the delivery confirmed.",
       "curated": true,
       "date": "2026-12-27",
@@ -228,16 +236,6 @@
       "sha": "7dd81ef",
       "status": "live-proven",
       "title": "Membership pricing: Basic $10 / Elite $25 / VIP $34.99, fair routine tiers"
-    },
-    {
-      "badge": "New",
-      "body": "MonkeyBot watches its emulators and reconnects dropped ADB on its own — bounded, backoff-protected, never a global restart. Every heal is recorded in the Self-Healing panel.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 181,
-      "sha": "4c31df8",
-      "status": "merged-not-live-proven",
-      "title": "Self-Healing is now automatic"
     }
   ]
 }
