@@ -547,7 +547,7 @@ html body.universe-embed{padding-top:0}
 /* Simple Mode + onboarding (product front door) */
 #simpleModePanel{display:none;margin:0 0 14px}
 html body.simple-mode #simpleModePanel{display:block}
-html body.simple-mode #buildHash,html body.simple-mode #createLinuxShortcut,html body.simple-mode #monkeyEmulatorDrawer,html body.simple-mode #fleetCommandDrawer,html body.simple-mode #farmLedgerDrawer,html body.simple-mode .adb-connect-card,html body.simple-mode .event-intelligence-card,html body.simple-mode .intent-command-bar,html body.simple-mode .intent-plan-preview,html body.simple-mode .matrix-order-tools,html body.simple-mode .routine-options,html body.simple-mode .cooldown,html body.simple-mode .drag-handle,html body.simple-mode [data-record-routine],html body.simple-mode [data-order-top],html body.simple-mode [data-order-up],html body.simple-mode [data-order-down],html body.simple-mode .column.right>article:not(:first-child),html body.simple-mode #visualRecorderControls,html body.simple-mode .brain-meta-card,html body.simple-mode .harvest-row,html body.simple-mode .explore-status,html body.simple-mode #cloneSettingsSelected{display:none}
+html body.simple-mode #createLinuxShortcut,html body.simple-mode #monkeyEmulatorDrawer,html body.simple-mode #fleetCommandDrawer,html body.simple-mode #farmLedgerDrawer,html body.simple-mode .adb-connect-card,html body.simple-mode .event-intelligence-card,html body.simple-mode .intent-command-bar,html body.simple-mode .intent-plan-preview,html body.simple-mode .matrix-order-tools,html body.simple-mode .routine-options,html body.simple-mode .cooldown,html body.simple-mode .drag-handle,html body.simple-mode [data-record-routine],html body.simple-mode [data-order-top],html body.simple-mode [data-order-up],html body.simple-mode [data-order-down],html body.simple-mode .column.right>article:not(:first-child),html body.simple-mode #visualRecorderControls,html body.simple-mode .brain-meta-card,html body.simple-mode .harvest-row,html body.simple-mode .explore-status,html body.simple-mode #cloneSettingsSelected{display:none}
 html body.simple-mode .routine-card{padding:10px 12px}
 html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{display:none}
 .simple-hero{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
@@ -662,7 +662,6 @@ html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{di
   <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Stop the farms MonkeyBot is running</small></span></button>
   <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Launch the native local multi-instance deck</small></span></button>
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Find emulators already on this PC</small></span></button>
-  <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Copy the game from an emulator on this PC</small></span></button>
   
  </div>
  <div class="quick-actions-section">Universe Portal</div>
@@ -817,7 +816,6 @@ html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{di
    <p class="small qemu-help">QEMU is the free engine Monkey MultiPlayer runs on. Tap Install and approve the Windows permission prompt if it appears — it can take a few minutes. Nothing here is ready until the cards above say Detected / Verified.</p>
    <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android Disk Image</button>
    <button type="button" id="installMonkeyEmuApk">3. Load Ant Legion APK/XAPK</button>
-   <button type="button" id="extractLocalAntLegion">Extract From Local Emulator</button>
    <button type="button" id="checkAntLegionUpdate">Check / Update Now</button>
    <button type="button" class="primary" id="launchMonkeyEmu">▶ Launch Monkey MultiPlayer</button>
   </div>
@@ -1259,8 +1257,7 @@ async function runQuickAction(action){
   'stop-all-farms':'Stopping all eligible farm queues',
   'open-multiplayer':'Opening Monkey MultiPlayer',
   'auto-setup-emulator':'Starting Monkey MultiPlayer Auto-Setup',
-  'scan-pc-emulators':'Scanning local PC emulators',
-  'sync-ant-legion-apk':'Extracting the local Ant Legion APK'
+  'scan-pc-emulators':'Scanning local PC emulators'
  })[action]||'Running Quick Action';
  status.textContent=label+'…';
  try{
@@ -1280,10 +1277,6 @@ async function runQuickAction(action){
   }else if(action==='scan-pc-emulators'){
    const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();
    status.textContent='Discovery complete · '+(result.discovered||0)+' hosts · '+(result.running||0)+' running.';
-  }else if(action==='sync-ant-legion-apk'){
-   const result=await api('/api/monkey-emulator/extract-local-apk',{method:'POST',body:JSON.stringify({install:true})});
-   status.textContent=result.message||'Local Ant Legion APK extraction/install requested.';
-   await refreshMonkeyEmulator();
   }else if(action==='switch-accountmaster'){window.location.assign('https://accountmaster.pages.dev/')}
   else if(action==='switch-ant-meta'){window.location.assign('https://accountmaster.pages.dev/ant-meta/index.html')}
   else if(action==='switch-monkeybot'){window.open('http://localhost:8000/','_blank','noopener,noreferrer')}
@@ -1651,11 +1644,6 @@ function monkeyEmuUpdatePayload(){
  const versionCode=String(byId('monkeyEmuUpdateVersionCode').value||'').trim();
  if(versionCode)payload.update_version_code=Number(versionCode);
  return payload;
-}
-async function extractLocalAntLegion(){
- return runMonkeyEmuAction('extractLocalAntLegion','Extracting and installing Ant Legion',()=>api(
-  '/api/monkey-emulator/extract-local-apk',{method:'POST',body:JSON.stringify({install:true})}
- ));
 }
 async function checkAntLegionUpdate(){
  const payload=monkeyEmuUpdatePayload();payload.apply=true;payload.vision_check=true;
@@ -3620,7 +3608,6 @@ byId('createLinuxShortcut').addEventListener('click',async function(){
 byId('installMonkeyEmuQemu').addEventListener('click',installMonkeyEmuQemu);
  byId('provisionMonkeyEmuBase').addEventListener('click',provisionMonkeyEmuBase);
  byId('installMonkeyEmuApk').addEventListener('click',installMonkeyEmuApk);
-byId('extractLocalAntLegion').addEventListener('click',extractLocalAntLegion);
 byId('checkAntLegionUpdate').addEventListener('click',checkAntLegionUpdate);
 byId('monkeyEmuAutoUpdate').addEventListener('change',setAntLegionAutoUpdate);
 byId('launchMonkeyEmu').addEventListener('click',launchMonkeyEmu);
