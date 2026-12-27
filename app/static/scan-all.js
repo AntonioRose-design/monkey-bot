@@ -19,7 +19,17 @@
      sample lists are capped, and the report says how many more
      pairs exist beyond the sample.
    - summary.screenshots counts pages that actually carry a
-     screenshot data URL, nothing else. */
+     screenshot data URL, nothing else.
+   - Screenshots are FULL-PAGE (2026-12-25 evening): the raster is
+     the document scroll height, not the viewport fold. The old
+     innerHeight capture cut every long page off at the fold.
+   - Metrics count only elements actually visible on the page:
+     an element scrolled out of an overflow container (fleet list,
+     ledger, logs), hidden, or transparent cannot overlap or clip
+     anything a person can see, so it is not counted. Overlap needs
+     a real shared area (>8px both axes and >35% of the smaller
+     box), matching the AccountMaster scan. A src-less placeholder
+     <img> is not a broken image. */
 (function () {
   'use strict';
   // The scan iframe loads '/' again; never mount a second scan button
@@ -36,6 +46,8 @@
     // Screenshot data URLs are binary; scrub regexes would corrupt them.
     if (key === 'screenshot') return v;
     if (typeof v === 'string') return v
+      // Beard-only surface: the personal name never posts (2026-12-25).
+      .replace(/\bAnt[o]nio\b/gi, 'Beard')
       .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]')
       .replace(/\b(sk|pk)_(live|test)_[A-Za-z0-9]+/g, '[key]')
       .replace(/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[jwt]')
@@ -55,48 +67,157 @@
     return (e.tagName + id + (text ? ' "' + text.slice(0, 40) + '"' : '')).slice(0, 60);
   }
 
+  // Visible rect of an element after every clipping ancestor
+  // (overflow hidden/auto/scroll) is applied. Null when the element
+  // is hidden, transparent, or clipped completely out of its
+  // scroll container -- those boxes still have page coordinates and
+  // used to report phantom overlaps against panels below them.
+  function visibleRect(doc, win, e) {
+    var r = e.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return null;
+    var view = win.getComputedStyle ? win.getComputedStyle(e) : null;
+    if (view && (view.display === 'none' || view.visibility === 'hidden' ||
+        view.visibility === 'collapse' || Number(view.opacity) === 0)) return null;
+    var box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+                width: r.width, height: r.height };
+    var node = e.parentElement;
+    while (node && node !== doc.body && node !== doc.documentElement) {
+      var st = win.getComputedStyle ? win.getComputedStyle(node) : null;
+      if (st && /(hidden|auto|scroll|clip)/.test(st.overflowX + ' ' + st.overflowY)) {
+        var c = node.getBoundingClientRect();
+        if (/(hidden|auto|scroll|clip)/.test(st.overflowX)) {
+          box.left = Math.max(box.left, c.left); box.right = Math.min(box.right, c.right);
+        }
+        if (/(hidden|auto|scroll|clip)/.test(st.overflowY)) {
+          box.top = Math.max(box.top, c.top); box.bottom = Math.min(box.bottom, c.bottom);
+        }
+        if (box.right - box.left <= 0 || box.bottom - box.top <= 0) return null;
+      }
+      node = node.parentElement;
+    }
+    box.width = box.right - box.left; box.height = box.bottom - box.top;
+    // Mostly clipped away (e.g. a fleet card half out of its list):
+    // not a surface a person can collide with.
+    if (box.width * box.height < 0.5 * r.width * r.height) return null;
+    return box;
+  }
+
+  // Real collision only: >8px on both axes AND the shared area is
+  // more than 35% of the smaller box (same bar as AccountMaster).
+  // Edge-touching neighbours and sticky chrome over scrolled
+  // content are not overlaps.
+  function overlapPair(a, b) {
+    var ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    var oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return ox > 8 && oy > 8 &&
+      ox * oy > 0.35 * Math.min(a.width * a.height, b.width * b.height);
+  }
+
+  // A placeholder <img> with no src yet (brain inspector, protected
+  // gallery thumbs) reports complete + naturalWidth 0; that is
+  // "not loaded yet", not broken. Broken needs a real source.
+  function imageState(img) {
+    var src = img.currentSrc || img.getAttribute('src') || '';
+    return { src: src, broken: Boolean(src) && img.complete && img.naturalWidth === 0 };
+  }
+
+  // Dedupe by exact defect identity (page + labels/dims), character
+  // for character: near-identical names are different records and
+  // are never merged. Totals count deduped defects, not repeats of
+  // the same pair rendered twice in the DOM walk.
+  function dedupeBy(items, keyOf) {
+    var seen = {}, out = [];
+    items.forEach(function (item) {
+      var k = keyOf(item);
+      if (seen[k]) return;
+      seen[k] = true; out.push(item);
+    });
+    return out;
+  }
+  function dedupePages(pages) {
+    return dedupeBy(pages, function (p) {
+      return (p.universe || '') + '|' + (p.route || p.page || '');
+    });
+  }
+
   function metrics(doc, win) {
     var overlaps = [], clipped = [], images = [], overlapTotal = 0, clippedTotal = 0;
+    var seenOverlap = {}, seenClipped = {}, seenImage = {};
     // Uncapped: every visible interactive element is examined. Rects are
     // cached once and swept left-to-right so the exact pair count stays
     // fast without slicing the element list.
     var boxes = Array.prototype.slice.call(doc.querySelectorAll('button,a,input,select,[role="button"]'))
-      .map(function (e) { return { e: e, r: e.getBoundingClientRect() }; })
-      .filter(function (b) { return b.r.width > 0 && b.r.height > 0; })
+      .map(function (e) { return { e: e, r: visibleRect(doc, win, e) }; })
+      .filter(function (b) { return b.r; })
       .sort(function (a, b) { return a.r.left - b.r.left; });
     for (var i = 0; i < boxes.length; i++) {
       for (var j = i + 1; j < boxes.length; j++) {
         var a = boxes[i], b = boxes[j];
-        if (b.r.left >= a.r.right - 4) break; // sorted: no later box can overlap a horizontally
-        var ox = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
-        var oy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
-        if (ox > 4 && oy > 4 && !a.e.contains(b.e) && !b.e.contains(a.e)) {
+        if (b.r.left >= a.r.right - 8) break; // sorted: no later box can overlap a horizontally
+        if (overlapPair(a.r, b.r) && !a.e.contains(b.e) && !b.e.contains(a.e)) {
+          var pair = { a: label(a.e), b: label(b.e) };
+          var pairKey = pair.a + '|' + pair.b;
+          if (seenOverlap[pairKey]) continue;
+          seenOverlap[pairKey] = true;
           overlapTotal++;
-          if (overlaps.length < SAMPLE_CAP) overlaps.push({ a: label(a.e), b: label(b.e) });
+          if (overlaps.length < SAMPLE_CAP) overlaps.push(pair);
         }
       }
     }
     Array.prototype.forEach.call(doc.querySelectorAll('*'), function (e) {
-      if (e.children.length) return;
-      if (e.scrollHeight > e.clientHeight + 4 && e.clientHeight > 0 && (e.textContent || '').trim()) {
-        clippedTotal++;
-        if (clipped.length < SAMPLE_CAP) clipped.push({ text: (e.textContent || '').trim().slice(0, 40) });
-      }
+      if (e.children.length || !(e.textContent || '').trim()) return;
+      if (!visibleRect(doc, win, e)) return;
+      if (!(e.scrollWidth > e.clientWidth + 2 || e.scrollHeight > e.clientHeight + 2)) return;
+      var st = win.getComputedStyle ? win.getComputedStyle(e) : null;
+      // Intentional ellipsis and scrollable boxes are not clipping.
+      if (st && st.textOverflow === 'ellipsis') return;
+      if (st && /(auto|scroll)/.test(st.overflowY) && e.scrollHeight > e.clientHeight + 2 &&
+          !(e.scrollWidth > e.clientWidth + 2 && !/(auto|scroll)/.test(st.overflowX))) return;
+      if (st && /(auto|scroll)/.test(st.overflowX) && e.scrollWidth > e.clientWidth + 2 &&
+          !(e.scrollHeight > e.clientHeight + 2 && !/(auto|scroll)/.test(st.overflowY))) return;
+      var entry = { text: label(e),
+        scroll: [e.scrollWidth, e.scrollHeight], client: [e.clientWidth, e.clientHeight] };
+      var clipKey = entry.text + '|' + entry.scroll.join('x') + '|' + entry.client.join('x');
+      if (seenClipped[clipKey]) return;
+      seenClipped[clipKey] = true;
+      clippedTotal++;
+      if (clipped.length < SAMPLE_CAP) clipped.push(entry);
     });
     Array.prototype.forEach.call(doc.images || [], function (img) {
-      var r = img.getBoundingClientRect();
-      images.push({ natural: [img.naturalWidth, img.naturalHeight], rendered: [Math.round(r.width), Math.round(r.height)],
-        broken: img.complete && img.naturalWidth === 0,
+      if (!visibleRect(doc, win, img)) return;
+      var r = img.getBoundingClientRect(), state = imageState(img);
+      var imgKey = label(img) + '|' + state.src;
+      if (seenImage[imgKey]) return;
+      seenImage[imgKey] = true;
+      images.push({ label: label(img), src: state.src.slice(-120),
+        natural: [img.naturalWidth, img.naturalHeight], rendered: [Math.round(r.width), Math.round(r.height)],
+        broken: state.broken,
         blurry: img.naturalWidth > 0 && r.width > img.naturalWidth * 1.25 });
     });
+    var size = fullPageSize(doc, win);
     return { url: win.location.href, title: doc.title,
       heading: ((doc.querySelector('h1,h2') || {}).textContent || '').trim().slice(0, 120),
       viewport: [win.innerWidth, win.innerHeight],
+      pageSize: [size.width, size.height], pageTruncated: size.truncated,
       hOverflow: Math.max(0, doc.documentElement.scrollWidth - win.innerWidth),
       interactiveTotal: boxes.length,
       overlaps: overlaps, overlapTotal: overlapTotal, clipped: clipped, clippedTotal: clippedTotal, images: images,
       iconCount: doc.querySelectorAll('svg,img').length,
       text: scrub((doc.body ? doc.body.innerText : '').slice(0, 4000)) };
+  }
+
+  // Full rendered page size, not the fold. Height is capped only at
+  // the canvas-safe limit and the cap is labeled, never silent.
+  var MAX_PAGE_HEIGHT = 16000;
+  function fullPageSize(doc, win) {
+    var de = doc.documentElement, body = doc.body;
+    var width = Math.max(320, win.innerWidth,
+      de ? de.scrollWidth : 0, body ? body.scrollWidth : 0);
+    var fullHeight = Math.max(320, win.innerHeight,
+      de ? de.scrollHeight : 0, body ? body.scrollHeight : 0,
+      de ? de.offsetHeight : 0, body ? body.offsetHeight : 0);
+    return { width: width, height: Math.min(fullHeight, MAX_PAGE_HEIGHT),
+             fullHeight: fullHeight, truncated: fullHeight > MAX_PAGE_HEIGHT };
   }
 
   function blobToDataUrl(blob) {
@@ -179,16 +300,37 @@
     return dropped;
   }
 
-  // Returns { screenshot, reason } — screenshot is a JPEG data URL only
-  // when a real rasterization happened; otherwise null + exact reason.
+  // Fixed/sticky chrome in a full-height clone would stretch to the
+  // whole page (login hero) or repeat; pin each fixed element to its
+  // on-screen box, in page coordinates, before rasterizing.
+  function pinFixed(doc, win, clone) {
+    var live = doc.querySelectorAll('*'), copy = clone.querySelectorAll('*');
+    for (var i = 0; i < live.length && i < copy.length; i++) {
+      var st = win.getComputedStyle ? win.getComputedStyle(live[i]) : null;
+      if (!st || st.position !== 'fixed') continue;
+      var r = live[i].getBoundingClientRect();
+      copy[i].style.position = 'absolute';
+      copy[i].style.left = (r.left + (win.scrollX || 0)) + 'px';
+      copy[i].style.top = (r.top + (win.scrollY || 0)) + 'px';
+      copy[i].style.width = r.width + 'px';
+      copy[i].style.height = r.height + 'px';
+      copy[i].style.right = 'auto'; copy[i].style.bottom = 'auto';
+    }
+  }
+
+  // Returns { screenshot, reason, width, height, truncated } --
+  // screenshot is a FULL-PAGE JPEG data URL (document scroll height)
+  // only when a real rasterization happened; otherwise null + reason.
   async function captureScreenshot(doc, win) {
     try {
-      var width = Math.max(320, win.innerWidth), height = Math.max(320, win.innerHeight);
+      var size = fullPageSize(doc, win);
+      var width = size.width, height = size.height;
       var clone = doc.documentElement.cloneNode(true);
       clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
       clone.style.width = width + 'px';
       clone.style.height = height + 'px';
       clone.style.margin = '0';
+      pinFixed(doc, win, clone);
       var dropped = await inlineResources(doc, clone);
       var xml = new XMLSerializer().serializeToString(clone);
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '">' +
@@ -196,32 +338,59 @@
       // Data URL, not blob URL: Chromium taints a canvas drawn from a
       // blob-URL SVG with foreignObject, which would block toDataURL.
       var url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-      try {
-        var img = await new Promise(function (resolve, reject) {
-          var im = new Image();
-          im.onload = function () { resolve(im); };
-          im.onerror = function () { reject(new Error('rasterize failed')); };
-          im.src = url;
-        });
-        var attempts = [[1280, 0.72], [960, 0.6], [720, 0.5]];
-        for (var i = 0; i < attempts.length; i++) {
-          var scale = Math.min(1, attempts[i][0] / width);
-          var canvas = doc.createElement('canvas');
-          canvas.width = Math.round(width * scale);
-          canvas.height = Math.round(height * scale);
-          var ctx = canvas.getContext('2d');
-          ctx.fillStyle = '#0b0e14';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          var dataUrl = canvas.toDataURL('image/jpeg', attempts[i][1]);
-          if (dataUrl.length <= SHOT_BUDGET_CHARS) {
-            return { screenshot: dataUrl, reason: dropped ? 'captured (' + dropped + ' resources could not be inlined)' : 'captured' };
-          }
+      var img = await new Promise(function (resolve, reject) {
+        var im = new Image();
+        im.onload = function () { resolve(im); };
+        im.onerror = function () { reject(new Error('rasterize failed')); };
+        im.src = url;
+      });
+      // Height assert: the raster must actually be the full page,
+      // not a viewport-height image stretched into a tall canvas.
+      // A mismatch is labeled metrics-only, never claimed full-page.
+      var rasterH = img.naturalHeight || img.height || 0;
+      var rasterW = img.naturalWidth || img.width || 0;
+      if ((rasterH && rasterH < height * 0.99) || (rasterW && rasterW < width * 0.99)) {
+        return { screenshot: null,
+          reason: 'height-assert failed: raster ' + rasterW + 'x' + rasterH +
+            ' vs page ' + width + 'x' + height + ' (viewport ' +
+            win.innerWidth + 'x' + win.innerHeight + ')',
+          width: 0, height: 0, pageHeight: height, truncated: size.truncated };
+      }
+      var attempts = [[1280, 0.72], [960, 0.6], [720, 0.5], [540, 0.42]];
+      for (var i = 0; i < attempts.length; i++) {
+        var scale = Math.min(1, attempts[i][0] / width, 12000 / height);
+        var canvas = doc.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        var ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#0b0e14';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        var dataUrl = canvas.toDataURL('image/jpeg', attempts[i][1]);
+        // Canvas must carry the full scaled page height; on a tall
+        // page that is strictly taller than the scaled viewport.
+        var heightOk = canvas.height >= Math.round(height * scale) - 1 &&
+          (height <= win.innerHeight ||
+            canvas.height > Math.round(win.innerHeight * scale));
+        if (!heightOk) {
+          return { screenshot: null,
+            reason: 'height-assert failed: canvas ' + canvas.width + 'x' + canvas.height +
+              ' for page ' + width + 'x' + height,
+            width: 0, height: 0, pageHeight: height, truncated: size.truncated };
         }
-        return { screenshot: null, reason: 'over-budget' };
-      } finally { /* data URL: nothing to revoke */ }
+        if (dataUrl.length <= SHOT_BUDGET_CHARS) {
+          var note = 'captured full-page ' + width + 'x' + height +
+            (size.truncated ? ' (page is ' + size.fullHeight + 'px tall; capped at ' + MAX_PAGE_HEIGHT + 'px)' : '') +
+            (dropped ? ' (' + dropped + ' resources could not be inlined)' : '');
+          return { screenshot: dataUrl, reason: note, width: canvas.width,
+                   height: canvas.height, pageHeight: height, truncated: size.truncated };
+        }
+      }
+      return { screenshot: null, reason: 'over-budget', width: 0, height: 0,
+               pageHeight: height, truncated: size.truncated };
     } catch (e) {
-      return { screenshot: null, reason: 'error: ' + (e && e.message ? e.message : String(e)) };
+      return { screenshot: null, reason: 'error: ' + (e && e.message ? e.message : String(e)),
+               width: 0, height: 0, pageHeight: 0, truncated: false };
     }
   }
 
@@ -231,6 +400,7 @@
       frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;border:0;z-index:-1';
       frame.setAttribute('aria-hidden', 'true');
       var done = false;
+      var shotMeta = null;
       function finish(capture, shot) {
         if (done) return; done = true;
         var m = null;
@@ -238,17 +408,23 @@
         catch (e) { capture = 'blocked:' + e.message; }
         frame.remove();
         resolve({ universe: route.universe, page: route.page, route: route.url,
-          capture: capture, screenshot: shot || null, metrics: m });
+          capture: capture, screenshot: shot || null, metrics: m,
+          screenshotSize: shotMeta ? [shotMeta.width, shotMeta.height] : null,
+          pageHeight: shotMeta ? shotMeta.pageHeight : null,
+          pageTruncated: shotMeta ? Boolean(shotMeta.truncated) : false });
       }
       frame.onload = function () {
         setTimeout(async function () {
           var shot = await captureScreenshot(frame.contentDocument, frame.contentWindow)
             .catch(function (e) { return { screenshot: null, reason: 'error: ' + e.message }; });
+          shotMeta = shot;
           finish(shot.screenshot ? 'screenshot' : 'metrics-only (' + shot.reason + ')', shot.screenshot);
         }, 900);
       };
       frame.onerror = function () { finish('load-error', null); };
-      setTimeout(function () { finish('timeout', null); }, 20000);
+      // Full-page raster of a tall page takes longer than the old
+      // fold capture; 20s discarded real shots as 'timeout'.
+      setTimeout(function () { finish('timeout', null); }, 60000);
       frame.src = route.url;
       document.body.appendChild(frame);
     });
@@ -290,7 +466,8 @@
     return 'saved-not-sent';
   }
 
-  function summarize(pages) {
+  function summarize(rawPages) {
+    var pages = dedupePages(rawPages);
     var summary = { pages: pages.length, screenshots: 0, overlaps: 0, clipped: 0, blurryImages: 0, brokenImages: 0, hOverflowPages: 0 };
     pages.forEach(function (p) {
       var m = p.metrics || {};
@@ -324,10 +501,11 @@
           say('Scanning ' + (i + 1) + '/' + ROUTES.length + ' — ' + ROUTES[i].page);
           pages.push(await loadRoute(ROUTES[i]));
         }
+        pages = dedupePages(pages);
         var summary = summarize(pages);
         var bundle = scrub({ kind: 'ant-legion-all-pages-scan', version: 3, universe: 'monkeybot-multiplayer',
           capturedAt: new Date().toISOString(), summary: summary, pages: pages,
-          note: 'Desktop scan-all: MonkeyBot + MultiPlayer, real in-page screenshots when capture succeeds (labeled metrics-only with reason otherwise), uncapped overlap/clipped totals. Secrets scrubbed client-side.' });
+          note: 'Desktop scan-all: MonkeyBot + MultiPlayer, real FULL-PAGE in-page screenshots when capture succeeds (labeled metrics-only with reason otherwise), visible-only uncapped overlap/clipped totals. Secrets scrubbed client-side.' });
         await deliver(bundle, say);
       } catch (e) { say('Scan failed: ' + e.message); }
       btn.disabled = false;
@@ -338,5 +516,5 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
   else mount();
-  window.__scanAllPages = { routes: ROUTES, scrub: scrub, metrics: metrics, summarize: summarize, captureScreenshot: captureScreenshot };
+  window.__scanAllPages = { routes: ROUTES, scrub: scrub, metrics: metrics, summarize: summarize, captureScreenshot: captureScreenshot, fullPageSize: fullPageSize, overlapPair: overlapPair, imageState: imageState, visibleRect: visibleRect, dedupePages: dedupePages };
 })();

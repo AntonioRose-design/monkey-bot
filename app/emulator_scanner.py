@@ -1943,47 +1943,15 @@ def capture_ldplayer_screen(
     if adb.name.lower() not in {"adb.exe", "adb"} or not adb.is_file():
         raise FileNotFoundError("A verified ADB executable is required for screen capture.")
 
-    # Stick to the registered canonical serial for this instance; reconnect
-    # with backoff on not-found/offline/version-mismatch instead of dying
-    # on the first transient (Beard of Oz, 2026-12-25).
-    from .adb_stability import (
-        ADB_SERVER_VERSION_MISMATCH, RECONNECT_BACKOFF_SECONDS, RETRYABLE_CODES,
-        canonical_serial_for, classify_adb_error,
-    )
+    # Stick to the registered canonical serial for this instance; the
+    # one validated capture path retries truncated streams and
+    # reconnects on not-found/offline/version-mismatch (Beard, 2026-12-26).
+    from .adb_stability import canonical_serial_for
+    from .adb_transport import capture_png
     serial = canonical_serial_for(str(adb), serial)
-    result = None
-    server_restarted = False
-    for attempt in range(3):
-        try:
-            result = run_hidden(
-                [str(adb), "-s", serial, "exec-out", "screencap", "-p"],
-                capture_output=True, timeout=timeout, check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError("ADB screen capture timed out.") from exc
-        except OSError as exc:
-            raise RuntimeError("ADB could not execute the screen capture command.") from exc
-        if result.returncode == 0 and (result.stdout or b"").startswith(
-                b"\x89PNG\r\n\x1a\n"):
-            break
-        raw_error = result.stderr or b""
-        detail = (
-            raw_error.decode("utf-8", errors="replace")
-            if isinstance(raw_error, bytes) else str(raw_error)
-        )
-        code = classify_adb_error(detail)
-        if code not in RETRYABLE_CODES or attempt == 2:
-            prefix = f"[{code}] " if code else ""
-            raise RuntimeError(
-                (prefix + detail.strip())[:300]
-                or "ADB did not return a valid PNG screen frame.")
-        from .adb_transport import reconnect_adb
-        restart = code == ADB_SERVER_VERSION_MISMATCH and not server_restarted
-        server_restarted = server_restarted or restart
-        reconnect_adb(str(adb), serial, code, restart_server=restart)
-        time.sleep(RECONNECT_BACKOFF_SECONDS[attempt])
+    png_bytes = capture_png(str(adb), serial, timeout=timeout,
+                            subprocess_runner=run_hidden)
 
-    png_bytes = result.stdout or b""
 
     try:
         from io import BytesIO
