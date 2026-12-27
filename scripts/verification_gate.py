@@ -40,6 +40,15 @@ status check. Stdlib only, no network, deterministic.
                       verdict pass, base_ref an ancestor of HEAD);
                       missing/stale/hash-mismatch blocks merge. The
                       evidence is author-committed, not CI-rendered.
+                      Data-only What's New updates are carved out of
+                      the screenshot requirement only (see
+                      screenshot_evidence_data_only): whats-new.json,
+                      and logos-whatsnew.js when the diff vs the
+                      merge-base touches nothing but its WHATS_NEW
+                      data literal. Any rendering/CSS/logo change in
+                      that file is a real UI change and still needs
+                      evidence; broken-styles and every other check
+                      still scan both files as before.
 
 Usage:
   verification_gate.py --root . --config verification-gate.json
@@ -90,6 +99,14 @@ DEFAULTS = {
     # UI files whose change requires screenshot/overlap evidence.
     # Empty = surface_globs + css_globs.
     "ui_globs": [],
+    # Data-only files carved out of screenshot-evidence ONLY, as
+    # {repo-relative path: kind}. Kinds: "json" (pure JSON data) and
+    # "whats-new-literal" (only the WHATS_NEW data literal may differ
+    # from the merge-base; rendering/CSS/logo bytes must be identical).
+    # Unknown kinds fail closed (no carve-out). This never removes a
+    # file from surface_globs/css_globs, so broken-styles, duplicate-
+    # nav and old-styles still cover it.
+    "screenshot_evidence_data_only": {},
     # Scoped to What's New itself: the Ant Legion game auto-update
     # setting and the launcher update mode are different features and
     # must not false-positive here; a What's New opt-out or a
@@ -116,6 +133,40 @@ def expand_globs(root: Path, globs):
 
 def read(p: Path) -> str:
     return p.read_text(encoding="utf-8", errors="replace")
+
+# Same literal the What's New generator rewrites (generate_whats_new.py:
+# "only the WHATS_NEW data literal is rewritten; logos and rendering
+# are untouched"). The carve-out proves that contract on the diff
+# instead of trusting the filename.
+_WHATS_NEW_LITERAL = re.compile(r"var WHATS_NEW = (\{.*?\});", re.DOTALL)
+
+def data_only_change(kind, base_text, head_text):
+    """True only when base->head is provably a data-only change.
+
+    Fail closed: unknown kind, missing/unparseable payload, or any
+    byte outside the data literal differing means NOT data-only, so
+    screenshot evidence is still required.
+    """
+    if kind == "json":
+        try:
+            json.loads(base_text); json.loads(head_text)
+        except Exception:
+            return False
+        return True
+    if kind == "whats-new-literal":
+        base_hits = _WHATS_NEW_LITERAL.findall(base_text)
+        head_hits = _WHATS_NEW_LITERAL.findall(head_text)
+        if len(base_hits) != 1 or len(head_hits) != 1:
+            return False
+        try:
+            if not isinstance(json.loads(head_hits[0]), dict):
+                return False
+        except Exception:
+            return False
+        skeleton = lambda t: _WHATS_NEW_LITERAL.sub(
+            "var WHATS_NEW = <data>;", t, count=1)
+        return skeleton(base_text) == skeleton(head_text)
+    return False
 
 def css_syntax_errors(text):
     """Unbalanced braces / unclosed comment or string, line-labelled.
@@ -556,11 +607,47 @@ class Gate:
             parts = line.split("\t")
             if len(parts) < 2:
                 continue
-            (deleted if parts[0].startswith("D") else changed).append(parts[-1])
-        ui_changed = [p for p in changed if is_ui(p)]
+            if parts[0].startswith("D"):
+                deleted.append(parts[-1])
+            else:
+                changed.append((parts[0], parts[-1]))
+        ui_changed = [p for _s, p in changed if is_ui(p)]
+        # Data-only What's New carve-out (screenshot-evidence only):
+        # prove against the merge-base -- the same point the
+        # three-dot diff measures from -- that nothing but data
+        # changed. Anything unprovable stays a UI change.
+        data_only = self.cfg.get("screenshot_evidence_data_only") or {}
+        exempted = []
+        candidates = [(s, p) for s, p in changed if p in data_only]
+        if candidates:
+            mb = subprocess.run(
+                ["git", "-C", str(self.root), "merge-base", base, "HEAD"],
+                capture_output=True, text=True, timeout=30)
+            merge_base = mb.stdout.strip() if mb.returncode == 0 else ""
+            for status, path in candidates:
+                if status != "M" or not merge_base:
+                    continue
+                show_base = subprocess.run(
+                    ["git", "-C", str(self.root), "show",
+                     f"{merge_base}:{path}"],
+                    capture_output=True, text=True, timeout=30)
+                head_file = self.root / path
+                if show_base.returncode != 0 or not head_file.is_file():
+                    continue
+                if data_only_change(data_only[path], show_base.stdout,
+                                    read(head_file)):
+                    exempted.append(path)
+        if exempted:
+            ui_changed = [p for p in ui_changed if p not in exempted]
         if not ui_changed:
-            self.notes.append("screenshot-evidence: diff touches no UI "
-                              "files, no evidence required")
+            if exempted:
+                self.notes.append(
+                    "screenshot-evidence: diff touches only data-only "
+                    f"What's New files {sorted(exempted)}, no evidence "
+                    "required (broken-styles still checked them)")
+            else:
+                self.notes.append("screenshot-evidence: diff touches no UI "
+                                  "files, no evidence required")
             return
         manifest_rel = self.cfg.get("screenshot_evidence_manifest",
                                     "qa/screenshot-evidence.json")
@@ -648,7 +735,9 @@ class Gate:
                           f"'pass', desktop+mobile screenshots with sha256)")
         self.notes.append(
             f"screenshot-evidence: {len(ui_changed)} UI files changed, "
-            f"{len(valid)} fresh valid entries")
+            f"{len(valid)} fresh valid entries"
+            + (f", data-only exempted {sorted(exempted)}" if exempted
+               else ""))
 
     def run(self, base=None):
         self.check_duplicate_nav(); self.check_old_styles()
