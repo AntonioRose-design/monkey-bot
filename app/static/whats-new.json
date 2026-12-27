@@ -112,7 +112,7 @@
   "monkeybot": [
     {
       "badge": "Fixed",
-      "body": "Every routine run now reports its pass or fail verdict out of the desktop and only counts as delivered when the receiving side confirms it arrived. Queued verdicts from an outage send on the next run, and nothing counts as proven until a routine passes clean three times in a row. Included in this build; proven only after a live run shows the delivery confirmed.",
+      "body": "Every routine run now reports its pass or fail verdict out of the desktop when verdict delivery is enrolled, and only counts as delivered when the receiving side confirms that exact run arrived. Delivery stays off until it is enrolled, queued verdicts from an outage send on the next run, and nothing counts as proven until a routine passes clean three times in a row. Included in this build; proven only after a live run shows the delivery confirmed.",
       "curated": true,
       "date": "2026-12-27",
       "status": "merged-not-live-proven",
