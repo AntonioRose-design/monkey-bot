@@ -115,7 +115,7 @@ body{background:radial-gradient(900px 500px at 85% -10%,rgba(139,92,246,.35),tra
 .mp-pill .dot{background:#6b5a94}.mp-pill.on .dot{background:#34d399;box-shadow:0 0 10px #34d399}
 .mp-check{position:absolute;top:10px;right:10px;z-index:3;width:22px;height:22px;accent-color:#22d3ee}
 .mp-name{font-size:17px;font-weight:850;margin:14px 2px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mp-meta{color:var(--muted);font-size:12px;margin:0 2px 12px;line-height:1.6;overflow-wrap:anywhere}
+.mp-meta{color:var(--muted);font-size:12px;margin:0 2px 12px;line-height:1.6;overflow-wrap:break-word}
 .mp-meta .chip{margin-right:4px}
 .mp-start{width:100%;padding:15px;font-size:16px;border-radius:999px;font-weight:850}
 .mp-row{display:flex;gap:8px;margin-top:9px;flex-wrap:wrap}.mp-row button{flex:1 1 auto;border-radius:999px;padding:9px 10px;font-size:12px;background:rgba(34,19,67,.8);color:#c4b5fd}
@@ -158,8 +158,8 @@ details.sources-panel summary::-webkit-details-marker{display:none}
 .acct-row input{width:24px;height:24px;flex:none;accent-color:#22d3ee;cursor:pointer}
 .acct-row input:focus-visible{outline:2px solid #22d3ee;outline-offset:3px}
 .acct-main{flex:1;min-width:0}
-.acct-name{display:block;font-size:16px;font-weight:850;line-height:1.2;overflow-wrap:anywhere}
-.acct-meta{display:block;color:#b3a3d9;font-size:11.5px;margin-top:2px;overflow-wrap:anywhere}
+.acct-name{display:block;font-size:16px;font-weight:850;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acct-meta{display:block;color:#b3a3d9;font-size:11.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .acct-pill{flex:none;display:inline-flex;align-items:center;gap:6px;border:1px solid #3b2566;border-radius:999px;padding:5px 9px;font-size:10.5px;font-weight:850;color:#b3a3d9;background:rgba(10,5,24,.8);white-space:nowrap}
 .acct-pill .dot{background:#6b5a94}
 .acct-pill.on{color:#d1fae5}
@@ -237,7 +237,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
    <div><small>BEARD · MONKEY MULTIPLAYER</small>
    <h2 id="acctTitle">Choose <em>accounts</em> to start</h2>
    <p>Tick the nests you want open, then Start Selected — like LD MultiPlayer, in Monkey MultiPlayer violet. Nothing starts until you say so.</p></div>
-   <div class="acct-counts"><span><b id="acctCount">—</b> nests</span><span><b id="acctRunning">—</b> running</span></div>
+   <div class="acct-counts"><span><b id="acctCount">—</b> nests</span><span><b id="acctRunning">—</b> running</span><span><b id="acctInGame">—</b> verified in game</span></div>
   </div>
   <div class="acct-tools">
    <button type="button" id="acctSelectAll" disabled>Select all</button>
@@ -265,12 +265,12 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  <section class="kpis">
   <article class="kpi"><small>TOTAL NESTS</small><b id="total">—</b><span class="kpi-sub" id="totalSub"></span></article>
   <article class="kpi"><small>RUNNING</small><b id="running">—</b><span class="kpi-sub" id="runningSub"></span></article>
-  <article class="kpi"><small>NESTS IN GAME</small><b id="active">—</b><span class="kpi-sub" id="activeSub">only counted once Ant Legion is verified open</span></article>
+  <article class="kpi"><small>VERIFIED IN GAME</small><b id="active">—</b><span class="kpi-sub" id="activeSub">only counted with Ant Legion foreground proof — running alone does not count</span></article>
  </section>
  <section class="panel">
   <div class="panel-head"><div><h3>Your instances &amp; discovered nests</h3><p>Every card starts or opens its window · search, filter, groups and batch below</p></div></div>
   <div class="toolbar"><input id="search" placeholder="Search your nests"><select id="group"><option value="All Groups">All Groups</option></select><select id="sort"><option value="name">Sort: Name</option><option value="status">Sort: Status</option><option value="group">Sort: Group</option></select><button id="universe">Open Ant Legion Universe</button></div>
-  <div class="filter-chips" role="group" aria-label="Filter by state"><button type="button" data-state-filter="all" class="on">All <b id="chipAll">—</b></button><button type="button" data-state-filter="running">● Running <b id="chipRunning">—</b></button><button type="button" data-state-filter="stopped">Stopped <b id="chipStopped">—</b></button><button type="button" data-state-filter="ingame">In game <b id="chipInGame">—</b></button></div>
+  <div class="filter-chips" role="group" aria-label="Filter by state"><button type="button" data-state-filter="all" class="on">All <b id="chipAll">—</b></button><button type="button" data-state-filter="running">● Running <b id="chipRunning">—</b></button><button type="button" data-state-filter="stopped">Stopped <b id="chipStopped">—</b></button><button type="button" data-state-filter="ingame">Verified in game <b id="chipInGame">—</b></button></div>
   <div class="fleet-controls">
    <button class="cyan" id="openAccountSelect" type="button">☑ Select Accounts</button>
     <button class="cyan" id="discover">Find Emulators on This PC</button>
@@ -414,15 +414,34 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   const state=String(item.emulator_state||'').toLowerCase(),status=String(item.status||'').toLowerCase();
   return state==='running'||status==='online'||status==='running';
  }
- function mpInGame(item,kind){return mpIsRunning(item,kind)&&!!(item.game_foreground_verified||item.in_game)}
+ function mpInGame(item,kind){
+  /* Evidence only: a running window is not proof Ant Legion is in the
+     foreground. Strict true from a foreground check, never a label,
+     an online ADB status, or a truthy string. */
+  return mpIsRunning(item,kind)&&(item.game_foreground_verified===true
+   ||item.ant_legion_foreground_verified===true||item.in_game===true);
+ }
  function mpStatusLabel(item,kind){
-  if(item.state_label)return String(item.state_label);
-  if(mpInGame(item,kind))return 'In game';
-  if(mpIsRunning(item,kind))return 'Running';
+  if(mpInGame(item,kind))return 'In game · verified';
+  if(mpIsRunning(item,kind)){
+   const label=String(item.state_label||'');
+   if(/not verified/i.test(label))return label;
+   return 'Running · game not verified';
+  }
   const state=String(item.emulator_state||item.status||'').toLowerCase();
-  if(state==='starting'||state==='provisioning')return 'Starting…';
+  const label=String(item.state_label||'');
+  if(state==='starting'||state==='provisioning'||/^starting/i.test(label))return 'Starting…';
+  if(state==='error'||/^error/i.test(label))return 'Error';
+  if(String(item.status||'').toLowerCase()==='planned'||/^planned/i.test(label))return 'Planned';
   if(state==='stopped'||state==='offline'||state==='planned'||state==='')return 'Stopped';
   return state.charAt(0).toUpperCase()+state.slice(1);
+ }
+ function mpInGameSummary(runningCount,inGameCount){
+  const running=Math.max(0,Number(runningCount)||0),verified=Math.max(0,Number(inGameCount)||0);
+  if(verified)return verified+' nest(s) with Ant Legion verified open'
+   +(running>verified?' · '+(running-verified)+' running, game not verified':'');
+  if(running)return running+' running — game not verified; running alone is not counted as in game';
+  return 'No nests running yet — start a nest to begin';
  }
  function mpCanLaunch(item){
   if(typeof item.can_launch==='boolean')return item.can_launch;
@@ -457,7 +476,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   return '<article class="mp-card" data-instance-source="qemu">'
    +'<label class="mp-check-wrap"><input type="checkbox" class="mp-check" aria-label="Select nest for batch actions" data-fleet-select="'+id+'"'+(isSelected?' checked':'')+'></label>'
    +mpScreen(item,'managed',running)
-   +'<div class="mp-name" title="ID '+id+' · ADB '+mpEsc(item.adb_port??'—')+'">'+mpEsc(item.name||item.id)+'</div>'
+   +'<div class="mp-name" title="ID '+id+' · '+mpEsc(item.name||item.id)+' · ADB '+mpEsc(item.adb_port??'—')+'">'+mpEsc(item.name||item.id)+'</div>'
    +'<div class="mp-meta"><span class="chip">Monkey instance</span><span class="chip dim">'+mpEsc(item._group||item.group||'Mains')+'</span><br>'
    +(telemetry?mpEsc(telemetry):'Telemetry not reported')+'</div>'
    +big
@@ -484,7 +503,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   const where=item.endpoint||(item.adb_port!=null?'ADB '+item.adb_port:null);
   return '<article class="mp-card" data-instance-source="host">'
    +mpScreen(item,'external',running)
-   +'<div class="mp-name" title="ID '+id+(where?' · '+mpEsc(where):'')+'">'+mpEsc(item.name||item.id)+'</div>'
+   +'<div class="mp-name" title="ID '+id+' · '+mpEsc(item.name||item.id)+(where?' · '+mpEsc(where):'')+'">'+mpEsc(item.name||item.id)+'</div>'
    +'<div class="mp-meta"><span class="chip">'+mpEsc(provider)+' · Discovered</span>'
    +'<span class="chip'+(botEnabled?'':' dim')+'">'+(botEnabled?'Bot on':'Bot off')+'</span><br>'
    +mpEsc([item._group||item.group,where,item.emulator_index!=null?'#'+item.emulator_index:null].filter(Boolean).join(' · ')||'External nest')+'</div>'
@@ -621,8 +640,10 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   for(const id of [...selectedAccounts])if(!ids.has(id))selectedAccounts.delete(id);
   $('acctList').innerHTML=mpAccountRowsHtml(hostInstances,selectedAccounts);
   const running=fleet.filter(item=>mpIsRunning(item,'external')).length;
+  const verifiedInGame=fleet.filter(item=>mpInGame(item,'external')).length;
   $('acctCount').textContent=fleet.length;
   $('acctRunning').textContent=running;
+  $('acctInGame').textContent=verifiedInGame;
   $('acctSelectedCount').textContent=selectedAccounts.size+' SELECTED';
   const startBtn=$('acctStart');
   startBtn.disabled=accountStarting||!selectedAccounts.size;
@@ -633,7 +654,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
    const emu=instances.length;
    $('acctStatus').classList.remove('error');
    $('acctStatus').textContent=fleet.length
-    ?fleet.length+' named LDPlayer9 nest(s) · '+running+' running'+(emu?' · '+emu+' MonkeyEmu experimental guest(s) kept separate in the deck, not counted here.':'.')
+    ?fleet.length+' named LDPlayer9 nest(s) · '+running+' running · '+verifiedInGame+' verified in game'+(running>verifiedInGame?' (running alone is not counted as in game)':'')+(emu?' · '+emu+' MonkeyEmu experimental guest(s) kept separate in the deck, not counted here.':'.')
     :'No named LDPlayer9 nests found yet — open the deck and run “Find Emulators on This PC”.';
   }
  }
@@ -739,8 +760,7 @@ details.sources-panel summary::-webkit-details-marker{display:none}
   $('running').textContent=runningCount;
   $('runningSub').textContent=total?runningCount+' of '+total+' nest(s) with a window open':'No nests known yet';
   $('active').textContent=inGame;
-  $('activeSub').textContent=inGame?inGame+' nest(s) with Ant Legion verified open'
-   :(runningCount?runningCount+' running — Ant Legion not verified open yet':'No guests running yet — start a nest to begin');
+  $('activeSub').textContent=mpInGameSummary(runningCount,inGame);
   $('chipAll').textContent=total;$('chipRunning').textContent=runningCount;
   $('chipStopped').textContent=total-runningCount;$('chipInGame').textContent=inGame;
   document.querySelectorAll('[data-state-filter]').forEach(btn=>btn.classList.toggle('on',btn.dataset.stateFilter===stateFilter));

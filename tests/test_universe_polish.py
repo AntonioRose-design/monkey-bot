@@ -43,8 +43,8 @@ class MultiPlayerCalmTests(unittest.TestCase):
         self.assertNotIn("· '+escapeHtml(item.id)+' · ADB", MULTI)
 
     def test_readiness_kpi_language(self):
-        self.assertIn("NESTS IN GAME", MULTI)
-        self.assertIn("No guests running yet", MULTI)
+        self.assertIn("VERIFIED IN GAME", MULTI)
+        self.assertIn("No nests running yet", MULTI)
         self.assertNotIn("<small>ANT LEGION ACTIVE</small>", MULTI)
 
 
