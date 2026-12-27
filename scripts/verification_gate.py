@@ -27,6 +27,19 @@ status check. Stdlib only, no network, deterministic.
                       exist per universe and its newest date must be
                       within 1 day of the release-train stamp date
                       (stale What's New blocks merge).
+  7. broken-styles    CSS syntax validity (unbalanced braces,
+                      unclosed comment/string) in css_globs + inline
+                      <style>; every local stylesheet <link> resolves
+                      to a shipped file; var(--x) without fallback is
+                      defined for the page that uses it (allowlist
+                      only for JS-set vars). Screenshot/overlap: a
+                      diff vs --base touching UI files must add a
+                      fresh qa/screenshot-evidence.json entry covering
+                      each touched UI file (desktop+mobile shots,
+                      sha256 matching the committed images, overlap
+                      verdict pass, base_ref an ancestor of HEAD);
+                      missing/stale/hash-mismatch blocks merge. The
+                      evidence is author-committed, not CI-rendered.
 
 Usage:
   verification_gate.py --root . --config verification-gate.json
@@ -34,9 +47,9 @@ Usage:
 Exit: 0 pass, 1 fail (block merge), 2 config/usage error (also block).
 """
 from __future__ import annotations
-import argparse, ast, json, re, subprocess, sys
+import argparse, ast, hashlib, json, re, subprocess, sys
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 SURFACE_EXT = {".html", ".jsx", ".tsx", ".js", ".mjs"}
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "dist", "build"}
@@ -68,6 +81,15 @@ DEFAULTS = {
     "alliance_recovery_symbols": ["recover", "return_to_hud", "destination_proof"],
     "whats_new_max_stale_days": 1,
     "whats_new_universes": [],
+    # broken-styles: vars set from JS at runtime (setProperty) have no
+    # CSS definition; name them here explicitly, never blanket-allow.
+    "css_var_allowlist": [],
+    # Absolute stylesheet href prefix -> repo-relative directory.
+    "stylesheet_link_roots": {"/static/": "app/static/"},
+    "screenshot_evidence_manifest": "qa/screenshot-evidence.json",
+    # UI files whose change requires screenshot/overlap evidence.
+    # Empty = surface_globs + css_globs.
+    "ui_globs": [],
     # Scoped to What's New itself: the Ant Legion game auto-update
     # setting and the launcher update mode are different features and
     # must not false-positive here; a What's New opt-out or a
@@ -94,6 +116,86 @@ def expand_globs(root: Path, globs):
 
 def read(p: Path) -> str:
     return p.read_text(encoding="utf-8", errors="replace")
+
+def css_syntax_errors(text):
+    """Unbalanced braces / unclosed comment or string, line-labelled.
+
+    Strings, comments and unquoted url(...) bodies are opaque: braces
+    or quotes inside them (data URIs, content:"{") are not syntax.
+    """
+    errors, depth, i, n, line = [], 0, 0, len(text), 1
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line += 1; i += 1; continue
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end < 0:
+                errors.append(f"line {line}: unclosed CSS comment")
+                break
+            line += text.count("\n", i, end); i = end + 2; continue
+        if c in "\"'":
+            start, i, closed = line, i + 1, False
+            while i < n:
+                if text[i] == "\\":
+                    i += 2; continue
+                if text[i] == "\n":
+                    break
+                if text[i] == c:
+                    closed = True; i += 1; break
+                i += 1
+            if not closed:
+                errors.append(f"line {start}: unclosed CSS string")
+            continue
+        if text[i:i + 4].lower() == "url(":
+            j = i + 4
+            while j < n and text[j] in " \t":
+                j += 1
+            if j < n and text[j] not in "\"'":
+                end = text.find(")", j)
+                if end < 0:
+                    errors.append(f"line {line}: unclosed url(...)")
+                    break
+                line += text.count("\n", i, end); i = end + 1; continue
+            i += 4; continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth < 0:
+                errors.append(f"line {line}: closing brace with no opening brace")
+                depth = 0
+        i += 1
+    if depth > 0:
+        errors.append(f"end of file: {depth} unclosed opening brace(s)")
+    return errors
+
+def _strip_css_comments(text):
+    out, i, n = [], 0, len(text)
+    while i < n:
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end < 0:
+                break
+            out.append(" "); i = end + 2; continue
+        if text[i] in "\"'":
+            j = i + 1
+            while j < n and text[j] not in (text[i], "\n"):
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1]); i = j + 1; continue
+        out.append(text[i]); i += 1
+    return "".join(out)
+
+def css_var_defs(text):
+    clean = _strip_css_comments(text)
+    return set(re.findall(r"(?:^|[;{])\s*(--[\w-]+)\s*:", clean, re.M)) | \
+        set(re.findall(r"@property\s+(--[\w-]+)", clean))
+
+def css_var_uses(text):
+    """[(var, has_fallback)] for every var() in the CSS text."""
+    clean = _strip_css_comments(text)
+    return [(m.group(1), m.group(2) == ",")
+            for m in re.finditer(r"var\(\s*(--[\w-]+)\s*(,|\))", clean)]
 
 class Gate:
     def __init__(self, root, cfg):
@@ -323,10 +425,236 @@ class Gate:
                               f"{(stamp_date - max(udates)).days}d behind release-train "
                               f"stamp {stamp_date} (stale What's New blocks merge)")
 
+    # 7 broken styles + screenshot/overlap evidence ------------------
+    def _resolve_stylesheet(self, html_file, href):
+        """Repo path for a local stylesheet href, or None if missing."""
+        path = href.split("?")[0].split("#")[0]
+        candidates = []
+        if path.startswith("/"):
+            candidates.append(self.root / path.lstrip("/"))
+            for prefix, mapped in self.cfg.get("stylesheet_link_roots", {}).items():
+                if path.startswith(prefix):
+                    candidates.append(self.root / mapped / path[len(prefix):])
+        else:
+            candidates.append(html_file.parent / path)
+        for cand in candidates:
+            cand = cand.resolve()
+            try:
+                cand.relative_to(self.root.resolve())
+            except ValueError:
+                continue
+            if cand.is_file():
+                return cand
+        return None
+
+    def check_broken_styles(self, base=None):
+        css_files = expand_globs(self.root, self.cfg["css_globs"])
+        surface = expand_globs(self.root, self.cfg["surface_globs"])
+        html_files = [f for f in surface if f.suffix == ".html"]
+        allow = set(self.cfg.get("css_var_allowlist", []))
+        css_text = {f: read(f) for f in css_files}
+        inline, attrs = {}, {}
+        for f in html_files:
+            text = read(f)
+            inline[f] = re.findall(r"<style\b[^>]*>(.*?)</style>", text, re.I | re.S)
+            attrs[f] = [a or b for a, b in
+                        re.findall(r'style\s*=\s*"([^"]*)"|style\s*=\s*\'([^\']*)\'', text)]
+        # (1) CSS syntax validity
+        n_blocks = 0
+        for f, text in css_text.items():
+            for err in css_syntax_errors(text):
+                self.fail("broken-styles", f"{self.rel(f)}: {err}")
+        for f, blocks in inline.items():
+            for idx, block in enumerate(blocks, 1):
+                n_blocks += 1
+                for err in css_syntax_errors(block):
+                    self.fail("broken-styles",
+                              f"{self.rel(f)} inline <style> #{idx}: {err}")
+        # (2) stylesheet links resolve; remember each page's sheets
+        linked, n_links = {}, 0
+        for f in html_files:
+            linked[f] = []
+            for tag in re.findall(r"<link\b[^>]*>", read(f), re.I):
+                rel_m = re.search(r'rel\s*=\s*"([^"]*)"', tag, re.I)
+                href_m = re.search(r'href\s*=\s*"([^"]*)"', tag, re.I)
+                if not rel_m or "stylesheet" not in rel_m.group(1).lower() or not href_m:
+                    continue
+                href = href_m.group(1).strip()
+                if re.match(r"(https?:)?//|^data:", href) or any(c in href for c in "{}${}"):
+                    continue
+                n_links += 1
+                target = self._resolve_stylesheet(f, href)
+                if target is None:
+                    self.fail("broken-styles",
+                              f"{self.rel(f)}: stylesheet {href!r} does not "
+                              f"resolve to a shipped file (broken styles)")
+                elif target not in linked[f]:
+                    linked[f].append(target)
+        # (3) var(--x) without fallback must be defined for its page
+        global_defs = set(allow)
+        for text in css_text.values():
+            global_defs |= css_var_defs(text)
+        for f in html_files:
+            for block in inline[f] + attrs[f]:
+                global_defs |= css_var_defs(block)
+        n_uses = 0
+        def check_uses(label, texts, defs):
+            nonlocal n_uses
+            seen = set()
+            for text in texts:
+                for var, has_fallback in css_var_uses(text):
+                    n_uses += 1
+                    if not has_fallback and var not in defs and var not in seen:
+                        seen.add(var)
+                        self.fail("broken-styles",
+                                  f"{label}: var({var}) has no fallback and "
+                                  f"{var} is not defined in shipped CSS for "
+                                  f"this page (allowlist it only if JS sets it)")
+        linked_anywhere = set()
+        for f in html_files:
+            page_defs = set(allow)
+            for block in inline[f] + attrs[f]:
+                page_defs |= css_var_defs(block)
+            sheet_texts = []
+            for sheet in linked[f]:
+                linked_anywhere.add(sheet)
+                text = css_text.get(sheet) or read(sheet)
+                sheet_texts.append(text)
+                page_defs |= css_var_defs(text)
+            check_uses(self.rel(f), inline[f] + attrs[f] + sheet_texts, page_defs)
+        for f, text in css_text.items():
+            if f.resolve() not in {p.resolve() for p in linked_anywhere}:
+                check_uses(self.rel(f), [text], global_defs)
+        for f in surface:
+            if f.suffix in (".js", ".mjs", ".jsx", ".tsx"):
+                check_uses(self.rel(f), [read(f)], global_defs)
+        self.notes.append(
+            f"broken-styles: {len(css_files)} css files, {n_blocks} inline "
+            f"<style> blocks, {n_links} stylesheet links, {n_uses} var() "
+            f"uses checked, {len(allow)} JS-set vars allowlisted")
+        self._check_screenshot_evidence(base)
+
+    def _check_screenshot_evidence(self, base):
+        if not base:
+            self.notes.append("screenshot-evidence: no --base, diff check "
+                              "not run (CI passes the PR base)")
+            return
+        diff = subprocess.run(
+            ["git", "-C", str(self.root), "diff", "--name-status",
+             f"{base}...HEAD"], capture_output=True, text=True, timeout=30)
+        if diff.returncode != 0:
+            self.fail("screenshot-evidence",
+                      f"diff vs {base} unavailable ({diff.stderr.strip()[:120]}); "
+                      f"UI-change evidence unprovable = blocked")
+            return
+        ui_globs = self.cfg.get("ui_globs") or \
+            self.cfg["surface_globs"] + self.cfg["css_globs"]
+        def is_ui(path):
+            return any(PurePosixPath(path).match(g) for g in ui_globs)
+        changed, deleted = [], []
+        for line in diff.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) < 2:
+                continue
+            (deleted if parts[0].startswith("D") else changed).append(parts[-1])
+        ui_changed = [p for p in changed if is_ui(p)]
+        if not ui_changed:
+            self.notes.append("screenshot-evidence: diff touches no UI "
+                              "files, no evidence required")
+            return
+        manifest_rel = self.cfg.get("screenshot_evidence_manifest",
+                                    "qa/screenshot-evidence.json")
+        manifest = self.root / manifest_rel
+        entries = []
+        if manifest.is_file():
+            try:
+                entries = json.loads(read(manifest)).get("entries", [])
+            except Exception as e:
+                self.fail("screenshot-evidence",
+                          f"{manifest_rel} unreadable: {e}")
+        # Fresh entries only: an entry already in the base manifest is
+        # stale evidence for this diff, however valid it once was.
+        base_entries = set()
+        show = subprocess.run(
+            ["git", "-C", str(self.root), "show", f"{base}:{manifest_rel}"],
+            capture_output=True, text=True, timeout=30)
+        if show.returncode == 0:
+            try:
+                base_entries = {json.dumps(e, sort_keys=True) for e in
+                                json.loads(show.stdout).get("entries", [])}
+            except Exception:
+                pass
+        fresh = [e for e in entries if isinstance(e, dict)
+                 and json.dumps(e, sort_keys=True) not in base_entries]
+        def entry_errors(entry):
+            errs = []
+            if entry.get("overlap") != "pass":
+                errs.append(f"overlap verdict {entry.get('overlap')!r} != 'pass'")
+            if not entry.get("page"):
+                errs.append("no page named")
+            base_ref = str(entry.get("base_ref", ""))
+            if not re.fullmatch(r"[0-9a-f]{40}", base_ref):
+                errs.append("base_ref is not a full commit SHA "
+                            "(stale evidence unprovable)")
+            else:
+                anc = subprocess.run(
+                    ["git", "-C", str(self.root), "merge-base",
+                     "--is-ancestor", base_ref, "HEAD"],
+                    capture_output=True, timeout=30)
+                if anc.returncode != 0:
+                    errs.append(f"base_ref {base_ref[:12]} is not an "
+                                f"ancestor of HEAD (stale evidence)")
+            shots = entry.get("screenshots", [])
+            for viewport in ("desktop", "mobile"):
+                shot = next((s for s in shots
+                             if s.get("viewport") == viewport), None)
+                if shot is None:
+                    errs.append(f"no {viewport} screenshot")
+                    continue
+                img = (self.root / str(shot.get("path", ""))).resolve()
+                try:
+                    img.relative_to(self.root.resolve())
+                    inside = True
+                except ValueError:
+                    inside = False
+                if not inside or img.suffix.lower() not in \
+                        (".png", ".jpg", ".jpeg", ".webp") \
+                        or not img.is_file() or img.stat().st_size == 0:
+                    errs.append(f"{viewport} screenshot {shot.get('path')!r} "
+                                f"missing or empty")
+                    continue
+                digest = hashlib.sha256(img.read_bytes()).hexdigest()
+                if digest != str(shot.get("sha256", "")).lower():
+                    errs.append(f"{viewport} screenshot {shot.get('path')} "
+                                f"sha256 mismatch (image changed after "
+                                f"the overlap verdict)")
+            return errs
+        valid = []
+        for entry in fresh:
+            errs = entry_errors(entry)
+            if errs:
+                self.fail("screenshot-evidence",
+                          f"{manifest_rel} entry for "
+                          f"{entry.get('page')!r}: " + "; ".join(errs))
+            else:
+                valid.append(entry)
+        for path in ui_changed:
+            if not any(path in [str(f).replace("\\", "/")
+                                for f in e.get("files", [])] for e in valid):
+                self.fail("screenshot-evidence",
+                          f"UI file {path} changed with no fresh valid "
+                          f"screenshot/overlap evidence in {manifest_rel} "
+                          f"(add an entry: page, files, base_ref, overlap "
+                          f"'pass', desktop+mobile screenshots with sha256)")
+        self.notes.append(
+            f"screenshot-evidence: {len(ui_changed)} UI files changed, "
+            f"{len(valid)} fresh valid entries")
+
     def run(self, base=None):
         self.check_duplicate_nav(); self.check_old_styles()
         self.check_clean_replace(base); self.check_parity_stamp()
         self.check_routine_isolation(); self.check_whats_new_fresh()
+        self.check_broken_styles(base)
         return self.fails
 
 def main(argv=None):
@@ -353,7 +681,7 @@ def main(argv=None):
         print(f"VERIFICATION GATE: FAIL ({len(fails)}) - merge blocked")
         for f in fails: print(f"::error::{f}")
         return 1
-    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation, whats-new-fresh")
+    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation, whats-new-fresh, broken-styles, screenshot-evidence")
     return 0
 
 if __name__ == "__main__":

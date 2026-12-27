@@ -39,6 +39,16 @@
       ]
     }
   ],
+  "css_var_allowlist": [],
+  "stylesheet_link_roots": {
+    "/static/": "app/static/"
+  },
+  "screenshot_evidence_manifest": "qa/screenshot-evidence.json",
+  "ui_globs": [
+    "app/static/*.html",
+    "app/static/*.js",
+    "app/static/*.css"
+  ],
   "whats_new_max_stale_days": 1,
   "whats_new_universes": [
     "monkeybot",
