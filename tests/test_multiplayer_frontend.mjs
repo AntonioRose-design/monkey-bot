@@ -304,16 +304,38 @@ test("in-game truth: running alone never counts, foreground proof does", () => {
   assert.doesNotMatch(html, /Ant Legion not verified open yet/);
 });
 
-test("account names never break mid-word: one line, ellipsis, full title", () => {
-  assert.match(html, /\.acct-name\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/);
-  assert.match(html, /\.acct-meta\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/);
-  assert.doesNotMatch(html, /\.acct-(?:name|meta)\{[^}]*overflow-wrap:anywhere/);
-  assert.doesNotMatch(html, /\.mp-meta\{[^}]*overflow-wrap:anywhere/);
-  const rows = acct.mpAccountRowsHtml([{
-    id: "ld-1", name: "[LD9] TheGreatBeardOfOz", provider: "LDPlayer",
-    emulator_engine: "LDPlayer", emulator_index: 1, discovery_key: "ldplayer9-1",
+test("account names stay fully readable: wrap, never ellipsis-truncate", () => {
+  // Exact identity must be readable character by character (near-identical
+  // names are different accounts), so name/meta surfaces wrap instead of
+  // clipping to "TheGreatB…" / "Beard'sFro…".
+  for (const cls of ["mp-name", "acct-name", "acct-meta"]) {
+    const rule = html.match(new RegExp(`\\.${cls}\\{[^}]*\\}`));
+    assert.ok(rule, `.${cls} rule must exist`);
+    assert.match(rule[0], /overflow-wrap:anywhere/);
+    assert.doesNotMatch(rule[0], /white-space:nowrap|text-overflow:ellipsis|overflow:hidden/);
+  }
+  assert.doesNotMatch(html, /text-overflow:ellipsis/);
+  // Wrapped rows grow instead of clipping: auto row sizing, not fixed 1fr.
+  assert.match(html, /\.acct-list\{[^}]*grid-auto-rows:minmax\(72px,auto\)/);
+  const base = {
+    provider: "LDPlayer", emulator_engine: "LDPlayer",
     ldconsole_path: "C:\\LDPlayer\\LDPlayer9\\ldconsole.exe",
     emulator_state: "running", status: "online",
-  }], new Set());
+  };
+  const rows = acct.mpAccountRowsHtml([
+    { ...base, id: "ld-1", name: "[LD9] TheGreatBeardOfOz", emulator_index: 1, discovery_key: "ldplayer9-1" },
+    { ...base, id: "ld-2", name: "[LD9] Beard'sFrostyNutSack", emulator_index: 2, discovery_key: "ldplayer9-2" },
+    { ...base, id: "ld-3", name: "[LD9] Beard'sFrostyNutSackk", emulator_index: 3, discovery_key: "ldplayer9-3" },
+  ], new Set());
+  // Full exact names render as text; the extra-letter twin stays distinct.
   assert.match(rows, /class="acct-name" title="\[LD9\] TheGreatBeardOfOz">TheGreatBeardOfOz<\/span>/);
+  assert.match(rows, />Beard&#39;sFrostyNutSack<\/span>/);
+  assert.match(rows, />Beard&#39;sFrostyNutSackk<\/span>/);
+  assert.doesNotMatch(rows, /…<\/span>/);
+  // Cards carry the full name too, not a clipped label.
+  const card = mpExternalCard({
+    id: "ld-9", name: "Beard'sFrostyNutSack", provider: "LDPlayer",
+    emulator_state: "stopped", status: "offline", can_launch: true, _group: "External",
+  });
+  assert.match(card, /class="mp-name"[^>]*>Beard&#39;sFrostyNutSack<\/div>/);
 });
