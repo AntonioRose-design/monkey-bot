@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Enforceable verification gate (Beard, 2026-12-25).
 
-One gate, five checks, exit 1 blocks merge when wired as a REQUIRED
+One gate, eight checks, exit 1 blocks merge when wired as a REQUIRED
 status check. Stdlib only, no network, deterministic.
 
   1. duplicate-nav    singleton nav labels + alias groups (Build ==
@@ -49,10 +49,27 @@ status check. Stdlib only, no network, deterministic.
                       that file is a real UI change and still needs
                       evidence; broken-styles and every other check
                       still scan both files as before.
+  8. stale_base       no stale base, ever: merge-base(PR head,
+                      current main) must equal current main, i.e. the
+                      PR head must contain the current main tip.
+                      A branch cut from an older main FAILS named
+                      stale_base until recut/rebased onto current
+                      main; unresolvable base/head or no merge-base
+                      fails closed. The data-only What's New
+                      carve-out is screenshot-evidence only and
+                      never exempts a stale base. The pull_request
+                      checkout HEAD is GitHub's merge commit, which
+                      already contains main and would hide staleness,
+                      so with no explicit --head the gate derives
+                      the PR head as the merge commit's non-base
+                      parent; CI may also pass --head explicitly.
+                      Main moving after the gate runs is caught only
+                      by a rerun / strict up-to-date branch rule.
 
 Usage:
   verification_gate.py --root . --config verification-gate.json
   verification_gate.py --root . --config cfg.json --base origin/main
+  verification_gate.py --root . --config cfg.json --base <main-sha> --head <pr-head-sha>
 Exit: 0 pass, 1 fail (block merge), 2 config/usage error (also block).
 """
 from __future__ import annotations
@@ -739,18 +756,86 @@ class Gate:
             + (f", data-only exempted {sorted(exempted)}" if exempted
                else ""))
 
-    def run(self, base=None):
+
+    # 8 stale base ----------------------------------------------------
+    def check_stale_base(self, base=None, head=None):
+        """No stale base: PR head must contain the current main tip.
+
+        base is the current main head (CI: pull_request.base.sha);
+        head is the PR head (CI: pull_request.head.sha, NOT the
+        merge-commit checkout HEAD). Pass iff
+        merge-base(head, base) == base. Anything unprovable fails
+        closed. No carve-out: data-only What's New changes are
+        exempt from screenshot evidence only, never from this.
+        """
+        if not base:
+            self.notes.append("stale_base: no --base, check not run "
+                              "(CI passes the current main SHA)")
+            return
+        head_explicit = head is not None
+        head = head or "HEAD"
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.root), *args],
+                                  capture_output=True, text=True,
+                                  timeout=30)
+        resolved = {}
+        for label, ref in (("base/main", base), ("head", head)):
+            r = git("rev-parse", "--verify", f"{ref}^{{commit}}")
+            sha = r.stdout.strip()
+            if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", sha):
+                self.fail("stale_base",
+                          f"{label} {ref!r} unresolvable "
+                          f"({r.stderr.strip()[:120]}); freshness "
+                          f"unprovable = blocked, recut onto current main")
+                return
+            resolved[label] = sha
+        base_sha, head_sha = resolved["base/main"], resolved["head"]
+        if not head_explicit:
+            # pull_request checkout: HEAD is GitHub's merge commit
+            # (parents: base tip, PR head) and already contains main,
+            # so checking HEAD itself would hide a stale branch.
+            # Derive the real PR head as the non-base parent.
+            r = git("rev-list", "--parents", "-n", "1", head_sha)
+            parents = r.stdout.split()[1:] if r.returncode == 0 else []
+            if len(parents) >= 2 and base_sha in parents:
+                head_sha = next(x for x in parents if x != base_sha)
+                self.notes.append(
+                    f"stale_base: merge-commit checkout, PR head "
+                    f"derived as non-base parent {head_sha[:12]}")
+        r = git("merge-base", head_sha, base_sha)
+        merge_base = r.stdout.strip()
+        if r.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}",
+                                                 merge_base):
+            self.fail("stale_base",
+                      f"no merge-base between head {head_sha[:12]} and "
+                      f"current main {base_sha[:12]}; freshness "
+                      f"unprovable = blocked, recut onto current main")
+            return
+        if merge_base != base_sha:
+            self.fail("stale_base",
+                      f"merge-base {merge_base[:12]} != current main "
+                      f"{base_sha[:12]}: PR head {head_sha[:12]} was "
+                      f"cut from a stale base; recut/rebase onto "
+                      f"current main {base_sha[:12]} before merge "
+                      f"(no stale base, no exceptions)")
+            return
+        self.notes.append(f"stale_base: merge-base == current main "
+                          f"{base_sha[:12]}, head is current")
+
+    def run(self, base=None, head=None):
         self.check_duplicate_nav(); self.check_old_styles()
         self.check_clean_replace(base); self.check_parity_stamp()
         self.check_routine_isolation(); self.check_whats_new_fresh()
         self.check_broken_styles(base)
+        self.check_stale_base(base, head)
         return self.fails
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=".")
     ap.add_argument("--config", default="verification-gate.json")
-    ap.add_argument("--base", default=None, help="git base ref for diff clean-replace check")
+    ap.add_argument("--base", default=None, help="current main SHA/ref: diff base and stale_base target")
+    ap.add_argument("--head", default=None, help="PR head SHA (default HEAD; CI must pass pull_request.head.sha, not the merge commit)")
     a = ap.parse_args(argv)
     root = Path(a.root).resolve()
     cfg = dict(DEFAULTS)
@@ -764,13 +849,13 @@ def main(argv=None):
         print(f"::error::verification-gate config missing: {cp} (gate is not optional)")
         return 2
     gate = Gate(root, cfg)
-    fails = gate.run(a.base)
+    fails = gate.run(a.base, a.head)
     for n in gate.notes: print(f"note: {n}")
     if fails:
         print(f"VERIFICATION GATE: FAIL ({len(fails)}) - merge blocked")
         for f in fails: print(f"::error::{f}")
         return 1
-    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation, whats-new-fresh, broken-styles, screenshot-evidence")
+    print("VERIFICATION GATE: PASS - duplicate-nav, old-styles, clean-replace, parity-stamp, routine-isolation, whats-new-fresh, broken-styles, screenshot-evidence, stale_base")
     return 0
 
 if __name__ == "__main__":
