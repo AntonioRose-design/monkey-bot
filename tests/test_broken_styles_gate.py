@@ -6,6 +6,12 @@ fallback, and a UI diff with missing / stale / hash-mismatched
 screenshot evidence must each FAIL the gate, while the clean tree
 and a UI diff with fresh valid evidence pass. A gate that cannot
 fail is prose, not a gate (Beard, 2026-12-27).
+
+Data-only What's New updates (whats-new.json + the WHATS_NEW literal
+mirror in logos-whatsnew.js) are carved out of screenshot-evidence
+only: a data-only diff passes with no evidence, but a rendering/CSS/
+logo change in that same file, or any real UI file beside it, still
+fails without evidence, and broken-styles still scans the file.
 """
 from __future__ import annotations
 
@@ -34,7 +40,21 @@ CFG.update({
     "css_globs": ["app/static/*.css"],
     "python_globs": [],
     "ui_globs": ["app/static/*.html", "app/static/*.js", "app/static/*.css"],
+    "screenshot_evidence_data_only": {
+        "app/static/whats-new.json": "json",
+        "app/static/logos-whatsnew.js": "whats-new-literal",
+    },
 })
+
+LOGOS_JS = (
+    '(function (global) {\n'
+    '  var LOGOS = {"monkeybot": "data:image/webp;base64,AAAA"};\n'
+    '  var WHATS_NEW = {"monkeybot": [{"title": "One", '
+    '"date": "2026-12-27"}]};\n'
+    '  var CSS = ".wn-card{color:var(--ink)}";\n'
+    '  global.WN = {logos: LOGOS, data: WHATS_NEW, css: CSS};\n'
+    '})(window);\n'
+)
 
 
 def make_tree(root: Path, *, css=":root{--ink:#fff}.a{color:var(--ink)}",
@@ -48,6 +68,11 @@ def make_tree(root: Path, *, css=":root{--ink:#fff}.a{color:var(--ink)}",
         f"<style>{inline}</style><p>hi</p>", encoding="utf-8")
     if extra_page is not None:
         (static / "other.html").write_text(extra_page, encoding="utf-8")
+    (static / "logos-whatsnew.js").write_text(LOGOS_JS, encoding="utf-8")
+    (static / "whats-new.json").write_text(
+        json.dumps({"monkeybot": [{"title": "One",
+                                    "date": "2026-12-27"}]}),
+        encoding="utf-8")
     return root
 
 
@@ -208,8 +233,84 @@ class ScreenshotEvidenceMutationTests(unittest.TestCase):
         self.commit_all()
         self.assertEqual(run_broken(self.root, base=self.base), [])
 
+    def edit_logos(self, old, new):
+        page = self.root / "app" / "static" / "logos-whatsnew.js"
+        text = page.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        page.write_text(text.replace(old, new), encoding="utf-8")
+
+    def test_data_only_whats_new_change_needs_no_evidence(self):
+        # Exactly the #306 shape: whats-new.json + its WHATS_NEW
+        # mirror literal, nothing else UI.
+        self.edit_logos('"title": "One"', '"title": "Two"')
+        wn = self.root / "app" / "static" / "whats-new.json"
+        wn.write_text(wn.read_text(encoding="utf-8").replace(
+            '"One"', '"Two"'), encoding="utf-8")
+        self.commit_all("whats new data only")
+        self.assertEqual(run_broken(self.root, base=self.base), [])
+
+    def test_logos_rendering_change_still_needs_evidence(self):
+        self.edit_logos(".wn-card{color:var(--ink)}",
+                        ".wn-card{color:var(--ink);padding:99px}")
+        self.commit_all("logos css change")
+        fails = run_broken(self.root, base=self.base)
+        self.assertTrue(any("screenshot-evidence" in f
+                            and "logos-whatsnew.js" in f
+                            for f in fails), fails)
+
+    def test_logos_logo_change_still_needs_evidence(self):
+        self.edit_logos("base64,AAAA", "base64,BBBB")
+        self.commit_all("logo swap")
+        fails = run_broken(self.root, base=self.base)
+        self.assertTrue(any("screenshot-evidence" in f
+                            and "logos-whatsnew.js" in f
+                            for f in fails), fails)
+
+    def test_malformed_whats_new_literal_fails_closed(self):
+        self.edit_logos('{"monkeybot": [{"title": "One", '
+                        '"date": "2026-12-27"}]}', "{not json}")
+        self.commit_all("malformed data")
+        fails = run_broken(self.root, base=self.base)
+        self.assertTrue(any("screenshot-evidence" in f
+                            and "logos-whatsnew.js" in f
+                            for f in fails), fails)
+
+    def test_data_only_plus_real_ui_still_fails_for_ui_only(self):
+        self.edit_logos('"title": "One"', '"title": "Two"')
+        self.commit_ui_change()
+        self.commit_all("data plus ui")
+        fails = run_broken(self.root, base=self.base)
+        self.assertTrue(any("index.html" in f for f in fails), fails)
+        self.assertFalse(any("logos-whatsnew.js" in f
+                             for f in fails), fails)
+
+    def test_broken_styles_still_covers_logos_file(self):
+        # Carve-out is screenshot-evidence only: an undefined var()
+        # inside logos-whatsnew.js still fails broken-styles.
+        self.edit_logos("var(--ink)", "var(--wn-nope)")
+        fails = run_broken(self.root)
+        self.assertTrue(any("broken-styles" in f
+                            and "logos-whatsnew.js" in f
+                            and "var(--wn-nope)" in f
+                            for f in fails), fails)
+
 
 class ShippedTreeGateTests(unittest.TestCase):
+    def test_shipped_config_carve_out_is_narrow(self):
+        cfg = json.loads((ROOT / "verification-gate.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual(cfg["screenshot_evidence_data_only"], {
+            "app/static/whats-new.json": "json",
+            "app/static/logos-whatsnew.js": "whats-new-literal",
+        })
+        # Real UI still requires evidence, and the carved-out JS
+        # stays in surface_globs so broken-styles still scans it.
+        self.assertEqual(cfg["ui_globs"], ["app/static/*.html",
+                                           "app/static/*.js",
+                                           "app/static/*.css"])
+        self.assertIn("app/static/*.js", cfg["surface_globs"])
+        self.assertIn("app/static/*.css", cfg["css_globs"])
+
     def test_gate_passes_on_shipped_tree_with_broken_styles(self):
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "verification_gate.py"),

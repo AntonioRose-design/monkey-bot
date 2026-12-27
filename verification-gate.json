@@ -49,6 +49,10 @@
     "app/static/*.js",
     "app/static/*.css"
   ],
+  "screenshot_evidence_data_only": {
+    "app/static/whats-new.json": "json",
+    "app/static/logos-whatsnew.js": "whats-new-literal"
+  },
   "whats_new_max_stale_days": 1,
   "whats_new_universes": [
     "monkeybot",
