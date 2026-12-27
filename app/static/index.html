@@ -647,7 +647,7 @@ html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{di
   <a href="https://accountmaster.pages.dev/"><i class="orbit-dot"></i>3 · AccountMaster</a>
   <a href="https://accountmaster.pages.dev/ant-meta/index.html"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
- <div class="universe-status-pills"><span id="orbitConnection">MonkeyBot on this PC · checking…</span><span id="routineCountPill">Routines loading…</span><span id="visionPill">Vision</span></div>
+ <div class="universe-status-pills"><span id="orbitConnection">MonkeyBot on this PC · checking…</span><span id="routineCountPill">50 runnable routines · checking engine…</span><span id="visionPill">Vision</span></div>
 </nav>
 <div id="quickActionsModal" aria-hidden="true"><section class="quick-actions-panel" role="dialog" aria-modal="true" aria-label="Quick actions" data-testid="quick-actions-dialog">
  <div class="quick-actions-header"><span class="qa-mark" aria-hidden="true">●</span><div><small>Amber fleet engine</small><b>MonkeyBot Quick Actions</b><p>Your everyday MonkeyBot commands</p></div><button type="button" id="closeQuickActions" aria-label="Close Quick Actions">Close ×</button></div>
@@ -862,7 +862,7 @@ html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{di
 
   <section class="column center">
    <article class="panel">
-    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">MATRIX PROFILES LOADING…</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
+    <div class="panel-head"><div><span class="upper">02 • MonkeyBot Matrix</span><h2>Script Rules & Automation Profile</h2><p id="profileSubtitle">Select a running fleet slot and linked nest account.</p></div><div class="panel-tools"><span class="tag goldtag" id="routineCount">50 RUNNABLE · CHECKING ENGINE</span><button type="button" id="cloneSettingsSelected">Clone Settings to Selected Nests</button></div></div>
     <div class="panel-body">
      <div class="selected-bar"><strong id="selectedSlotLabel">No slot selected</strong><span class="tag" id="selectedSlotState">STANDBY</span></div>
      <div class="notice warning" id="matrixVisionGuard" role="alert" hidden></div>
@@ -1375,7 +1375,7 @@ function currentInstance(){return instances.find(function(item){return String(it
 function currentAssignment(){return assignments.find(function(item){return item.instance_id===selectedInstanceId})||null}
 function assignedAccount(){const assignment=currentAssignment();return assignment?accounts.find(function(item){return item.id===assignment.account_id})||null:null}
 function selectedNestKey(){const account=assignedAccount();return account?(account.account_reference||account.id):''}
-function setConnection(value){const labels={starting:'MonkeyBot on this PC · starting…',ready:'MonkeyBot on this PC · ready',offline:'MonkeyBot on this PC · not running',locked:'Sign in to continue'};const label=labels[value]||value;byId('connectionState').textContent=label;const orbit=byId('orbitConnection');if(orbit){orbit.textContent=label;orbit.classList.toggle('connected',value==='ready')}byId('connectionState').previousElementSibling.style.background=value==='ready'?'#f5c542':'#fb923c';const help=byId('offlineHelp');if(help)help.hidden=value!=='offline'}
+function setConnection(value){const labels={starting:'MonkeyBot on this PC · starting…',ready:'MonkeyBot on this PC · ready',offline:'MonkeyBot on this PC · not running',locked:'Sign in to continue'};const label=labels[value]||value;byId('connectionState').textContent=label;const orbit=byId('orbitConnection');if(orbit){orbit.textContent=label;orbit.classList.toggle('connected',value==='ready')}byId('connectionState').previousElementSibling.style.background=value==='ready'?'#f5c542':'#fb923c';const help=byId('offlineHelp');if(help)help.hidden=value!=='offline';/* Engine offline is not routines 0: the catalog is 50 runnable (49 Matrix + Deep Tally); enabled count is unknown until the engine answers, and loadProfile overwrites this with the live count. */if(value==='offline'&&!profile){const pill=byId('routineCountPill');if(pill)pill.textContent='50 runnable routines · engine offline — open MonkeyBot Desktop';const rc=byId('routineCount');if(rc)rc.textContent='50 RUNNABLE · ENGINE OFFLINE'}}
 
 function showApp(){document.body.classList.remove('login-mode');byId('loginGate').classList.add('hidden');byId('appShell').classList.remove('hidden');setConnection('ready')}
 function setAuthStatus(message,isError){byId('authStatus').textContent=message||'';byId('authStatus').classList.toggle('error',!!isError)}
