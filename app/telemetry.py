@@ -195,6 +195,15 @@ _FAILURE_CODE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("daily_quest_entry_not_found", (r"daily_quest_entry_not_found",)),
     ("daily_quest_outcome_unverified",
      (r"daily_quest_outcome_unverified",)),
+    # Shield codes: bracketed named failures win over generic
+    # ocr_miss/safety_monetization (shielding is never gated).
+    ("shield_use_unverified", (r"shield_use_unverified",)),
+    ("shield_outcome_unverified", (r"shield_outcome_unverified",)),
+    ("shield_hud_unverified", (r"shield_hud_unverified",)),
+    ("shield_timer_unreadable", (r"shield_timer_unreadable",)),
+    ("shield_entry_not_found", (r"shield_entry_not_found",)),
+    ("shield_return_to_hud_unverified",
+     (r"shield_return_to_hud_unverified",)),
     # Switch Characters routine codes: identity proof or named failure,
     # never a same-character no-op success.
     ("switch_characters_no_different_character",

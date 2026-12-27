@@ -109,6 +109,12 @@ class FailureCodeTests(unittest.TestCase):
             "Button Not Found: Collect was not visible.": "ocr_miss",
             "Could not verify step 2/3 (Claim) with live OCR confidence.": "ocr_miss",
             "Vision Intelligence 4.0: unexpected destination scene after Mail": "unverified_transition",
+            "[shield_use_unverified] Use button was not OCR-confirmed": "shield_use_unverified",
+            "[shield_outcome_unverified] no outcome evidence": "shield_outcome_unverified",
+            "[shield_hud_unverified] Nest HUD not verified": "shield_hud_unverified",
+            "[shield_timer_unreadable] timer could not be read": "shield_timer_unreadable",
+            "[shield_entry_not_found] Bag not visible": "shield_entry_not_found",
+            "shield_return_to_hud_unverified": "shield_return_to_hud_unverified",
             "something entirely novel happened": "unknown",
         }
         for message, code in cases.items():
