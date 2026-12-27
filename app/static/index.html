@@ -49,9 +49,13 @@ label{color:var(--muted)}
 .top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;min-width:0}
 .status-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:30px;padding:6px 10px;color:var(--muted);font-size:10px;font-weight:800}
 .status-dot{height:7px;width:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 12px rgba(245,197,66,.7)}
-main{padding:13px;width:100%;max-width:none;margin:0 auto;height:calc(100dvh - 118px);display:flex;flex-direction:column;gap:12px;overflow:hidden}
-.deck{display:grid;grid-template-columns:minmax(280px,.9fr) minmax(520px,1.6fr) minmax(340px,1.1fr);gap:12px;align-items:stretch;width:100%;flex:1;min-height:0}
-.column{min-width:0;min-height:0;display:grid;gap:12px;align-content:start;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-bottom:2px}
+/* Page scroll (2026-12-26): main grows with hero+telemetry+deck so the
+   whole Fleet/Matrix/Vision deck is reachable by scrolling the page.
+   The old fixed height + overflow:hidden trapped everything below the
+   hero inside clipped columns. */
+main{padding:13px;width:100%;max-width:none;margin:0 auto;height:auto;min-height:calc(100dvh - 118px);display:flex;flex-direction:column;gap:12px;overflow:visible}
+.deck{display:grid;grid-template-columns:minmax(280px,.9fr) minmax(520px,1.6fr) minmax(340px,1.1fr);gap:12px;align-items:start;width:100%;flex:none;min-height:0}
+.column{min-width:0;min-height:0;display:grid;gap:12px;align-content:start;overflow:visible;padding-bottom:2px}
 .panel{background:linear-gradient(165deg,rgba(22,28,39,.98),rgba(12,16,23,.98));border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;min-width:0}
 .panel-head{padding:12px 13px 10px;border-bottom:1px solid rgba(150,163,184,.12);display:flex;align-items:center;justify-content:space-between;gap:10px}
 .panel-head h2{font-size:12px;margin:2px 0 0;letter-spacing:.02em}
@@ -297,7 +301,7 @@ main{padding:13px;width:100%;max-width:none;margin:0 auto;height:calc(100dvh - 1
 .empty{padding:17px 12px;color:var(--muted);font-size:10px;text-align:center;border:1px dashed #384252;border-radius:8px}
 html body .hidden.hidden,#betaAccessForm.hidden,#appShell.hidden,#rulesPane.hidden,#whatsNewModal.hidden,#remoteRelayModal.hidden,#remoteRelayBundleWrap.hidden,#loginGate.hidden{display:none}
 @media(max-width:1500px){.topbar{padding:6px 12px;gap:10px}.brand p{display:none}.brand h1{font-size:15px;white-space:nowrap}.top-actions{gap:6px;flex-wrap:nowrap}.top-actions button{padding:6px 8px;font-size:11px;white-space:nowrap}.top-actions .status-pill,.top-actions #membershipBadge,.top-actions #createLinuxShortcut{display:none}}
-@media(max-width:1330px){.deck{grid-template-columns:minmax(245px,285px) minmax(430px,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.column.right{grid-column:1/-1;grid-template-columns:1fr 1fr}.column.right .panel:first-child{grid-row:span 2}}
+@media(max-width:1330px){.deck{grid-template-columns:minmax(245px,285px) minmax(430px,1fr);grid-template-rows:auto auto}.column.right{grid-column:1/-1;grid-template-columns:1fr 1fr}.column.right .panel:first-child{grid-row:span 2}}
 @media(max-width:900px){main{height:auto;min-height:calc(100dvh - 118px);overflow:visible}.deck{grid-template-columns:1fr;grid-template-rows:none;flex:none}.column{overflow:visible}.column.right{grid-column:auto;grid-template-columns:1fr 1fr}.fleet-list,.routine-list{max-height:none}}
 @media(max-width:600px){main{padding:7px 7px 20px}.topbar{padding:0 10px}.brand p{display:none}.top-actions .status-pill{display:none}.column.right{grid-template-columns:1fr}.rules-grid{grid-template-columns:1fr}.fleet-list{max-height:360px}}
 .login-gate{max-width:520px;margin:clamp(28px,7vh,88px) auto;padding:28px;border:1px solid rgba(245,197,66,.28);border-radius:18px;background:radial-gradient(circle at 85% 0%,rgba(245,197,66,.14),transparent 38%),linear-gradient(145deg,#141a24,#080b11 72%);box-shadow:0 28px 90px rgba(0,0,0,.5)}
@@ -1561,7 +1565,7 @@ async function refreshDesktopBuild(){
   const build=await response.json().catch(function(){return {}});
   if(!response.ok)throw new Error(build.detail||'Build metadata returned '+response.status);
   window.__visionLabel=build.vision_label||'Vision';
-  byId('buildHash').textContent='MonkeyBot v'+(build.app_version||'—')+' · '+window.__visionLabel;
+  byId('buildHash').textContent='MonkeyBot v'+(build.app_version||'—')+(build.commit_hash&&build.commit_hash!=='unknown'?' · '+build.commit_hash.slice(0,8):' · '+window.__visionLabel);
   byId('buildHash').title=build.commit_hash&&build.commit_hash!=='unknown'?'Build '+build.commit_hash:'MonkeyBot v'+(build.app_version||'');
   const pill=byId('visionPill');if(pill)pill.textContent=window.__visionLabel;
   document.querySelectorAll('.vision-label').forEach(el=>{el.textContent=window.__visionLabel});
