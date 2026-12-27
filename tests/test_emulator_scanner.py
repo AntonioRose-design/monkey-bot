@@ -125,10 +125,15 @@ class EmulatorScannerParserTests(unittest.TestCase):
 
             def fake_run(argv, **kwargs):
                 if "devices" in argv:
+                    # ONE canonical binary sees every transport on the
+                    # shared server.  The old fake returned a different
+                    # device list per install adb.exe -- exactly the
+                    # multi-binary polling that killed the shared-port
+                    # server (self-kill bug), so it is replaced, not
+                    # preserved.
                     return (
-                        "List of devices attached\n127.0.0.1:5555 device\n"
-                        if "LDPlayer9" in argv[0]
-                        else "List of devices attached\n127.0.0.1:5557 device\n"
+                        "List of devices attached\n"
+                        "127.0.0.1:5555 device\n127.0.0.1:5557 device\n"
                     )
                 return ""
 
@@ -401,7 +406,8 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 [str(adb), "connect", "127.0.0.1:5555"], 0,
                 stdout="connected", stderr="",
             )
-            with patch("app.emulator_scanner.run_hidden", return_value=completed) as connect, \
+            with patch.dict(os.environ, {"MONKEY_EMULATOR_ADB": ""}), \
+                 patch("app.emulator_scanner.run_hidden", return_value=completed) as connect, \
                  patch("app.emulator_scanner._run", return_value=(
                      "List of devices attached\n127.0.0.1:5555 device product:bst model:BlueStacks\n"
                  )):
@@ -556,7 +562,8 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 "List of devices attached\n127.0.0.1:5557 offline\n",
                 "List of devices attached\n127.0.0.1:5557 device\n",
             ])
-            with patch("app.emulator_scanner._run", side_effect=lambda *_args, **_kwargs: next(outputs)), \
+            with patch.dict(os.environ, {"MONKEY_EMULATOR_ADB": ""}), \
+                 patch("app.emulator_scanner._run", side_effect=lambda *_args, **_kwargs: next(outputs)), \
                  patch("app.emulator_scanner.run_hidden") as hidden:
                 serial = resolve_ldplayer_adb_serial(str(console), 1, adb_path=str(adb), timeout=0)
             self.assertEqual(serial, "127.0.0.1:5557")
@@ -739,6 +746,137 @@ class EmulatorScannerParserTests(unittest.TestCase):
                 self.assertEqual(found, str(adb.resolve()))
                 self.assertEqual(os.environ["MONKEY_EMULATOR_ADB"], str(adb.resolve()))
                 self.assertIn(str(root.resolve()), os.environ["PATH"].split(os.pathsep))
+
+
+    def test_generic_discovery_polls_only_the_canonical_adb_once(self):
+        # Regression (Beard of Oz 2026-12-27): generic discovery looped
+        # every adb.exe/HD-Adb.exe/nox_adb.exe on the host, and the
+        # mismatched clients (LDPlayer v41 vs Nox v36) killed each
+        # other's shared-port-5037 server every poll, so the fleet
+        # device vanished mid-scan.  Only the canonical binary may run.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            ld_adb = root / "LDPlayer9" / "adb.exe"
+            nox_adb = root / "Nox" / "bin" / "nox_adb.exe"
+            hd_adb = root / "BlueStacks_nxt" / "HD-Adb.exe"
+            for adb in (ld_adb, nox_adb, hd_adb):
+                adb.parent.mkdir(parents=True, exist_ok=True)
+                adb.write_text("adb", encoding="utf-8")
+            find_calls = []
+
+            def find_executables(names):
+                find_calls.append(tuple(names))
+                if "ldconsole.exe" in names:
+                    return []
+                return [ld_adb, hd_adb, nox_adb]
+
+            run_calls = []
+
+            def fake_run(argv, **_kwargs):
+                run_calls.append(list(argv))
+                return (
+                    "List of devices attached\n"
+                    "127.0.0.1:5599 device model:Independent_Device\n"
+                )
+
+            with patch("app.emulator_scanner.WINDOWS_ONLY", True), \
+                 patch("app.emulator_scanner._scan_ldplayer_filesystem", return_value=([], {})), \
+                 patch("app.emulator_scanner._find_executables", side_effect=find_executables), \
+                 patch("app.emulator_scanner._ldplayer_installation_records_with_status", return_value=([], set(), set())), \
+                 patch("app.emulator_scanner._provider_managed_records", return_value=([], set(), set())), \
+                 patch("app.emulator_scanner.find_monkeybot_adb", return_value=str(ld_adb)), \
+                 patch("app.emulator_scanner._run", side_effect=fake_run):
+                rows, _scanned = scan_host_emulators_with_status(
+                    include_external=True)
+
+        self.assertEqual(run_calls, [[str(ld_adb), "devices", "-l"]])
+        self.assertNotIn(("adb.exe", "HD-Adb.exe", "nox_adb.exe"), find_calls)
+        self.assertEqual([row["endpoint"] for row in rows], ["127.0.0.1:5599"])
+
+    def test_resolver_reconnects_after_server_version_mismatch(self):
+        # Isolation capture path: a version-mismatch devices reply must
+        # restart/reconnect with the SAME binary and then succeed, not
+        # fail the routine with device-not-found.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            console = root / "ldconsole.exe"
+            adb = root / "adb.exe"
+            console.write_text("console", encoding="utf-8")
+            adb.write_text("adb", encoding="utf-8")
+            outputs = iter([
+                "adb server version (36) doesn't match this client (41); "
+                "killing...\nerror: device '127.0.0.1:5559' not found\n",
+                "List of devices attached\n127.0.0.1:5559 device\n",
+            ])
+            with patch.dict(os.environ, {"MONKEY_EMULATOR_ADB": ""}), \
+                 patch("app.emulator_scanner._run", side_effect=lambda *_a, **_k: next(outputs)), \
+                 patch("app.emulator_scanner.run_hidden") as hidden, \
+                 patch("app.emulator_scanner.time.sleep"):
+                serial = resolve_ldplayer_adb_serial(
+                    str(console), 2, adb_path=str(adb), timeout=30)
+            self.assertEqual(serial, "127.0.0.1:5559")
+            host_calls = [call.args[0] for call in hidden.call_args_list]
+            self.assertIn([str(adb), "connect", "127.0.0.1:5559"], host_calls)
+            # Every host command used the one canonical binary.
+            self.assertTrue(all(call[0] == str(adb) for call in host_calls))
+
+
+    def test_bluestacks_discovery_never_invokes_hd_adb(self):
+        # Audit site 935: BlueStacks conf matching must reuse the
+        # canonical devices output, never poll HD-Adb.exe itself.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            conf = root / "bluestacks.conf"
+            conf.write_text(
+                'bst.instance.Pie64.display_name="Main Blue Nest"\n'
+                'bst.instance.Pie64.adb_port="5555"\n', encoding="utf-8")
+            player = root / "BlueStacks_nxt" / "HD-Player.exe"
+            hd_adb = root / "BlueStacks_nxt" / "HD-Adb.exe"
+            ld_adb = root / "LDPlayer9" / "adb.exe"
+            for exe in (player, hd_adb, ld_adb):
+                exe.parent.mkdir(parents=True, exist_ok=True)
+                exe.write_text("exe", encoding="utf-8")
+
+            def provider_executable(name, _terms=()):
+                return {"HD-Player.exe": player, "HD-Adb.exe": hd_adb}.get(name)
+
+            run_calls = []
+            def fake_run(argv, **_kwargs):
+                run_calls.append(list(argv))
+                return "List of devices attached\n127.0.0.1:5555 device\n"
+
+            from app.emulator_scanner import _provider_managed_records
+            with patch("app.emulator_scanner._find_bluestacks_conf", return_value=conf), \
+                 patch("app.emulator_scanner._find_provider_executable", side_effect=provider_executable), \
+                 patch("app.emulator_scanner.find_monkeybot_adb", return_value=str(ld_adb)), \
+                 patch("app.emulator_scanner._run", side_effect=fake_run):
+                records, ports, _scanned = _provider_managed_records()
+        self.assertEqual(run_calls, [[str(ld_adb), "devices", "-l"]])
+        self.assertEqual([row["name"] for row in records], ["[BS5] Main Blue Nest"])
+        self.assertEqual(records[0]["adb_status"], "connected")
+        self.assertEqual(ports, {5555})
+
+    def test_resolve_tcp_enforces_canonical_over_provider_binary(self):
+        # Audit site 1656: a BlueStacks HD-Adb caller must not drive
+        # connect/devices (or kill-server) when an established
+        # canonical binary exists (remembered MONKEY_EMULATOR_ADB).
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            hd_adb = root / "HD-Adb.exe"
+            ld_adb = root / "adb.exe"
+            hd_adb.write_text("hd", encoding="utf-8")
+            ld_adb.write_text("ld", encoding="utf-8")
+            completed = CompletedProcess([], 0, stdout="connected", stderr="")
+            with patch.dict(os.environ, {"MONKEY_EMULATOR_ADB": str(ld_adb)}), \
+                 patch("app.emulator_scanner.run_hidden", return_value=completed) as connect, \
+                 patch("app.emulator_scanner._run", return_value=(
+                     "List of devices attached\n127.0.0.1:5555 device\n")) as devices:
+                serial = resolve_tcp_adb_serial(str(hd_adb), 5555)
+        self.assertEqual(serial, "127.0.0.1:5555")
+        self.assertEqual(connect.call_args.args[0],
+                         [str(ld_adb.resolve()), "connect", "127.0.0.1:5555"])
+        self.assertEqual(devices.call_args.args[0],
+                         [str(ld_adb.resolve()), "devices", "-l"])
 
 
 if __name__ == "__main__":
