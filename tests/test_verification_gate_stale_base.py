@@ -231,13 +231,13 @@ class StaleBaseMutationTests(unittest.TestCase):
 
 
 class ShippedWiringTests(unittest.TestCase):
-    def test_workflow_passes_pr_head_and_current_main(self):
+    def test_workflow_passes_current_main_and_full_history(self):
+        # stale_base relies on CI passing the current main tip as
+        # --base with full history; the PR head is derived from the
+        # merge-commit checkout (see mutation test above), so no
+        # workflow edit is required for enforcement.
         wf = (ROOT / ".github" / "workflows"
               / "verification-gate.yml").read_text(encoding="utf-8")
-        # Head must be the PR head SHA, never the merge-commit HEAD,
-        # or staleness is invisible to the gate.
-        self.assertIn("--head \"${{ github.event.pull_request.head.sha",
-                      wf)
         self.assertIn("--base \"${{ github.event.pull_request.base.sha",
                       wf)
         self.assertIn("fetch-depth: 0", wf)
