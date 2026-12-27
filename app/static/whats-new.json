@@ -242,16 +242,6 @@
       "sha": "4c31df8",
       "status": "merged-not-live-proven",
       "title": "Self-Healing is now automatic"
-    },
-    {
-      "badge": "Improved",
-      "body": "Command deck on top, KPI cards, a success donut, per-routine bars, and health chips. Merged — not live-proven until it runs on a real setup.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 180,
-      "sha": "37e9a39",
-      "status": "merged-not-live-proven",
-      "title": "New top page with honest numbers"
     }
   ]
 }
