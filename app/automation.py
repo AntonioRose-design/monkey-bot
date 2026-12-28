@@ -44,7 +44,6 @@ PEACE_SHIELD_DURATIONS = (
     "24-Hour Peace Shield",
     "3-Day Peace Shield",
 )
-MARCH_FORMATION_PRESETS = ("Preset 1", "Preset 2", "Preset 3", "Preset 4", "Auto-Fill")
 INSECT_QUALITIES = ("All", "Common", "Rare", "Epic", "Mythic")
 INSECT_UNITS = ("All", "Civil", "Melee", "Ranged", "Haste")
 INSECT_EGG_DURATIONS = ("2h", "4h", "8h")
@@ -78,11 +77,11 @@ def train_ants_barracks(options: dict) -> list[tuple[str, str, str]]:
 
 
 CATALOG={
-"mail":("Mail","Daily & Base",{"tabs":["System","Alliance","Reports"],"claim_gold_only":True}),
-"alliance_support":("Alliance Help & Tech","Alliance",{"help_all":True,"recommended_free_donations_only":True,"block_diamond_donations":True}),
-"auto_shield_defense":("Auto Shield & Defense","Daily & Base",{"auto_shield":False,"below_minutes":30,"inventory_shields_only":True,"block_diamond_purchases":True}),
-"scan_characters":("Scan Characters","Account & Fleet",{"scan_all_characters":True}),
-"switch_characters":("Switch Characters","Account & Fleet",{"switch_to_next_character":True,"target_game_state":"","target_character_name":"","require_identity_proof":True,"scroll_misclick_guard":True,"never_close_or_relaunch_emulator":True}),
+"mail":("Mail","Daily & Base",{"claim_system_mail":True,"claim_alliance_mail":True,"claim_battle_reports":True,"return_to_nest":True}),
+"alliance_support":("Alliance Help & Tech","Alliance",{"help_all":True}),
+"auto_shield_defense":("Auto Shield & Defense","Daily & Base",{"auto_shield":False,"below_minutes":30,"inventory_shields_only":True}),
+"scan_characters":("Scan Characters","Account & Fleet",{}),
+"switch_characters":("Switch Characters","Account & Fleet",{"target_game_state":"","target_character_name":"","require_identity_proof":True,"scroll_misclick_guard":True,"never_close_or_relaunch_emulator":True}),
 "daily_login_rewards":("Daily Login Rewards","Daily & Base",{"claim_available_only":True,"claim_login_gift":True,"claim_growth_free_rewards":True,"claim_login_box":True}),
 "base_rewards":("Base Rewards","Daily & Base",{"claim_available_only":True,"claim_system_mail":True,"claim_alliance_mail":True,"claim_battle_reports":False,"claim_gold_only":True,"return_to_nest":True}),
 "quest_rewards":("Quest Rewards","Daily & Base",{"claim_available_only":True}),
@@ -96,7 +95,7 @@ CATALOG={
     "inventory_shields_only":True,"skip_if_outbound_combat_or_scout":True,
 }),
 "hatch_special_ants":("Hatch Special Ants","Ants & Troops",{
-    "free_hatchery_only":True,"block_diamond_spend":True,"hatch_tier":"Basic",
+    "free_hatchery_only":True,"block_diamond_spend":True,
     "skip_animation":True,"basic_free_hatches":5,"regal_free_hatches":1,
     "superior_free_hatches":1,"hatch_owned_eggs":False,
 }),
@@ -115,12 +114,12 @@ CATALOG={
     "respect_stamina_reserve_floor":True,
     "block_diamond_spend":True,
 }),
-"gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1,"resource_food_enabled":True,"resource_leaf_enabled":True,"resource_water_enabled":True,"resource_fungus_enabled":True,"max_marches":1,"march_formation_preset":"Auto-Fill"}),
+"gather_resources":("Gather Resources","World Map & Combat",{"collection_tile_guard":True,"skip_occupied_tiles":True,"preferred_tile_level":1,"resource_food_enabled":True,"resource_leaf_enabled":True,"resource_water_enabled":True,"resource_fungus_enabled":True,"max_marches":1}),
 "collect_resources":("Collect Resources","World Map & Combat",{"claim_available_only":True}),
-"mantis_gathering":("Mantis Gathering","World Map & Combat",{"prefer_empty_tiles":True,"min_mantis_level":1,"max_mantis_level":10,"max_marches":1,"mantis_cave_floor":1,"block_occupied_limbs":True}),
-"hunt_predator":("Hunt Predator","World Map & Combat",{"respect_stamina_budget":True,"predator_level":1,"max_marches":1,"stamina_reserve_floor":30,"march_formation_preset":"Auto-Fill"}),
-"host_rally":("Host Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"predator_nest_level":1,"rally_timer":"5 min","max_marches":1,"march_formation_preset":"Auto-Fill"}),
-"join_rally":("Join Rally","World Map & Combat",{"require_confirmation":True,"respect_stamina_budget":True,"max_marches":1,"march_formation_preset":"Auto-Fill"}),
+"mantis_gathering":("Mantis Gathering","World Map & Combat",{"max_marches":1,"mantis_cave_floor":1}),
+"hunt_predator":("Hunt Predator","World Map & Combat",{"respect_stamina_budget":True,"predator_level":1,"max_marches":1,"stamina_reserve_floor":30}),
+"host_rally":("Host Rally","World Map & Combat",{"respect_stamina_budget":True,"predator_nest_level":1,"rally_timer":"5 min","max_marches":1}),
+"join_rally":("Join Rally","World Map & Combat",{"respect_stamina_budget":True,"max_marches":1}),
 "adventure":("Adventure","World Map & Combat",{
     "claim_daily_reward_chest":True,"claim_exchange_free_speedup":True,
     "buy_regal_egg_with_wheat":False,"buy_superior_egg_with_wheat":False,
@@ -130,12 +129,12 @@ CATALOG={
 "rank_rewards":("Rank Rewards","World Map & Combat",{"claim_available_only":True}),
 "showdown_sweep":("Showdown Sweep","World Map & Combat",{"ocr_quest_preflight":True,"minimum_ocr_confidence":0.85}),
 "dark_cavern":("Dark Cavern","World Map & Combat",{
-    "require_confirmation":False,"avoid_premium_purchases":True,
+    "avoid_premium_purchases":True,
     "skip_checkbox_required":True,"npc_army_only":True,
     "clear_completed_trials":True,"repeat_victory_floors":True,
     "max_floors_per_trial":25,
 }),
-"in_game_quiz":("In-Game Quiz","Ants & Troops",{"verified_answer_lookup_only":True,"require_human_confirmation":False,"minimum_ocr_confidence":0.80}),
+"in_game_quiz":("In-Game Quiz","Ants & Troops",{"verified_answer_lookup_only":True,"minimum_ocr_confidence":0.80}),
 "daily_quest":("Daily Quest","Daily & Base",{"claim_gold_only":True,"worship_personal_cp_rank":True,"boost_resource_output":True,"get_supplies":True,"odyssey":True,"challenge_dark_cavern":True,"challenge_adventure":True,"answer_quiz":True,"harvest_peanut":True,"donate_alliance_tech":True,"help_ally":True,"upgrade_gear_gene_cell":True,"mantis_shop_free_token_items":True,"alliance_shop_free_token_items":True,"dark_cavern_shop_free_token_items":True,"claim_milestone_chests":True,"block_diamond_spend":True,"skip_buy_box":True}),
 "mechanical_workshop":("Mechanical Workshop","Ants & Troops",{
     "claim_test_facility_idle_rewards":True,
@@ -175,7 +174,6 @@ CATALOG={
 }),
 "evolution_cave_odyssey":("Odyssey","Ants & Troops",{
     "auto_mode":True,
-    "odyssey_stamina_cap":26,
     "claim_odyssey_reward_chest":True,
     "never_quick_complete":True,
     "block_svip_card":True,
@@ -229,10 +227,9 @@ CATALOG={
 }),
 "alliance_hub":("Alliance Hub","World Map & Combat",{"help_all_allies":True,"claim_gift_level_red_dot_only":True}),
 "alliance_shop":("Alliance Shop","World Map & Combat",{"free_claims_enabled":True,"coin_purchase_enabled":False,"coin_purchase_item":"T1 Gear Upgrade Material","max_daily_coin_spend":0}),
-"event_center_sweep":("Regular & Holiday Events (Event Center)","Regular & Holiday Events",{
+"event_center_sweep":("Regular & Holiday Events (Event Center — 8 scan-only)","Regular & Holiday Events",{
     "regular_events_enabled":True,
     "holiday_events_enabled":True,
-    "upcoming_events_enabled":True,
     "specialized_ant_operation_enabled":True,
     "bug_flipper_enabled":True,
     "food_tussle_enabled":True,
@@ -248,7 +245,7 @@ CATALOG={
     "collect_free_checkins_only":True,
     "block_diamond_spend":True,
 }),
-"supply_caravan":("Bazaar — Resource Transport Caravan","World Map & Combat",{
+"supply_caravan":("Bazaar — Resource Transport Caravan (set Main Nest first)","World Map & Combat",{
     "target_main_nest_name":"",
     "target_main_nest_coords":"",
     "keep_food":100000,
@@ -576,9 +573,39 @@ def find_nest(db,nest_id):
             }
     raise HTTPException(404,"Nest profile was not found. Refresh the character roster or mirror the AccountMaster nest first.")
 
+RETIRED_OPTIONS = {
+    "alliance_support": ("recommended_free_donations_only", "block_diamond_donations"),
+    "auto_shield_defense": ("block_diamond_purchases",),
+    "scan_characters": ("scan_all_characters",),
+    "switch_characters": ("switch_to_next_character",),
+    "hatch_special_ants": ("hatch_tier",),
+    "gather_resources": ("march_formation_preset",),
+    "mantis_gathering": ("prefer_empty_tiles", "min_mantis_level",
+                         "max_mantis_level", "block_occupied_limbs"),
+    "hunt_predator": ("march_formation_preset",),
+    "host_rally": ("require_confirmation", "march_formation_preset"),
+    "join_rally": ("require_confirmation", "march_formation_preset"),
+    "dark_cavern": ("require_confirmation",),
+    "in_game_quiz": ("require_human_confirmation",),
+    "evolution_cave_odyssey": ("odyssey_stamina_cap",),
+    "event_center_sweep": ("upcoming_events_enabled",),
+}
+
 def safe_options(key,supplied):
     key=canonical_routine_key(key)
     supplied=dict(supplied or {})
+    # Retired dead options (2026-12-27 inventory sweep): stored profiles
+    # carrying them load cleanly instead of 422ing; the toggles never
+    # reached an executor, so dropping them changes no behavior.
+    for _retired in RETIRED_OPTIONS.get(key, ()):
+        supplied.pop(_retired, None)
+    if key == "mail":
+        _tabs = supplied.pop("tabs", None)
+        supplied.pop("claim_gold_only", None)  # executor is gold-only by design
+        if isinstance(_tabs, list):
+            supplied.setdefault("claim_system_mail", "System" in _tabs)
+            supplied.setdefault("claim_alliance_mail", "Alliance" in _tabs)
+            supplied.setdefault("claim_battle_reports", "Reports" in _tabs)
     if key=="pheromone":
         # Drop the two retired generic Matrix placeholders. Their safety
         # behavior is now represented by explicit encounter and paid-action controls.
@@ -632,16 +659,9 @@ def safe_options(key,supplied):
             f"{prefix}_barracks_tier": train_tier_choices
             for prefix in ("melee","ranged","haste","mover")
         },
-        "hatch_special_ants": {"hatch_tier": {"Basic", "Regal", "Superior"}},
         "daisy": {"daisy_resource": {"Food", "Leaf", "Water", "Fungi"}},
         "talents": {"talent_path": {"Economy", "Combat", "Balance"}},
-        "host_rally": {
-            "rally_timer": {"5 min", "15 min", "30 min", "1 hr"},
-            "march_formation_preset": set(MARCH_FORMATION_PRESETS),
-        },
-        "gather_resources": {"march_formation_preset": set(MARCH_FORMATION_PRESETS)},
-        "hunt_predator": {"march_formation_preset": set(MARCH_FORMATION_PRESETS)},
-        "join_rally": {"march_formation_preset": set(MARCH_FORMATION_PRESETS)},
+        "host_rally": {"rally_timer": {"5 min", "15 min", "30 min", "1 hr"}},
         "insect_farm": {
             "insect_quality": set(INSECT_QUALITIES),
             "insect_unit": set(INSECT_UNITS),
@@ -665,8 +685,6 @@ def safe_options(key,supplied):
             raise HTTPException(422, "Daily Alliance Coin budget is below the selected item's coin price")
         if merged["coin_purchase_enabled"] and merged["free_claims_enabled"] is not True:
             raise HTTPException(422, "Free Alliance Shop claims must remain enabled")
-    if key == "in_game_quiz" and merged["require_human_confirmation"] is not False:
-        raise HTTPException(422, "Verified exact-match quiz automation must not be downgraded to an unverified answer path")
     if key=="alliance_tasks":
         if isinstance(merged["max_donations"],bool) or not isinstance(merged["max_donations"],int) or not 1<=merged["max_donations"]<=20:
             raise HTTPException(422,"max_donations must be between 1 and 20")
@@ -687,8 +705,6 @@ def safe_options(key,supplied):
         if merged["collection_tile_guard"] is not True or merged["skip_occupied_tiles"] is not True:
             raise HTTPException(422,"Gather Resources must keep the occupied-tile safety guard enabled.")
     if key=="mantis_gathering":
-        if not (1<=merged["min_mantis_level"]<=10 and 1<=merged["max_mantis_level"]<=10 and merged["min_mantis_level"]<=merged["max_mantis_level"]):
-            raise HTTPException(422,"Mantis level range must be within Lv. 1–10 and minimum cannot exceed maximum.")
         if not 1<=merged["mantis_cave_floor"]<=10:
             raise HTTPException(422,"mantis_cave_floor must be between 1 and 10")
         if not 1<=merged["max_marches"]<=5:
@@ -716,8 +732,6 @@ def safe_options(key,supplied):
     if key=="evolution_cave_legacy":
         if not 100<=merged["make_minimum_resin"]<=100000:
             raise HTTPException(422,"make_minimum_resin must be between 100 and 100000")
-    if key=="evolution_cave_odyssey" and merged["odyssey_stamina_cap"]!=26:
-        raise HTTPException(422,"Odyssey stamina cap must remain 26.")
     if key=="dark_cavern" and not 1<=merged["max_floors_per_trial"]<=50:
         raise HTTPException(422,"max_floors_per_trial must be between 1 and 50.")
     if key=="honey_jar":
@@ -779,7 +793,6 @@ def safe_options(key,supplied):
         "hatch_special_ants":("free_hatchery_only","block_diamond_spend","skip_animation"),
         "mechanical_workshop":("free_refresh_only","require_loot_requirements","require_all_seven_map_shards","block_diamond_spend","skip_treasure_animation"),
         "insect_farm":("block_diamond_spend","skip_animation"),
-        "mantis_gathering":("prefer_empty_tiles","block_occupied_limbs"),
         "snail":("claim_available_only","avoid_premium_purchases","claim_foster_milestones"),
         "heal_wounded":("healing_pool_only","block_diamond_spend","help_alliance_after_heal","auto_use_bag_resource_boxes"),
         "dark_cavern":("avoid_premium_purchases","skip_checkbox_required","npc_army_only","clear_completed_trials","repeat_victory_floors"),
@@ -873,7 +886,15 @@ def profile_data(db,nest_id,account):
             except (ValueError,TypeError,HTTPException): pass
         last_dt=parse_time(last); next_dt=last_dt+timedelta(hours=cooldown) if last_dt else None
         remaining=max(0,int((next_dt-current).total_seconds())) if next_dt else 0
+        coverage_note=None
+        if key=="event_center_sweep":
+            from .event_center_suite import SCAN_ONLY_EVENT_NAMES
+            coverage_note=("Scan-only (no action handler yet): "
+                           + ", ".join(SCAN_ONLY_EVENT_NAMES) + ".")
+        elif key=="supply_caravan" and not str(options.get("target_main_nest_name") or "").strip():
+            coverage_note="Config required: set the exact Main Nest name before enabling; it cannot run unconfigured."
         routines.append({"routine_key":key,"label":label,"group":group,"enabled":enabled,"sub_options":options,
+            "coverage_note":coverage_note,
             "cooldown_hours":cooldown,"last_run_at":last,"next_available_at":next_dt.isoformat() if next_dt else None,
             "remaining_seconds":remaining,"cooldown_state":"Cooldown" if remaining else "Ready","last_status":last_status,"verified_by_dev":verified_by_dev,"dev_verified":_badges.get(key) or compute_badge(key,declared=verified_by_dev)})
     routine_order=routine_order_for_profile(db,nest_id)

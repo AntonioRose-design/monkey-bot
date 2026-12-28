@@ -273,7 +273,7 @@ class SwitchCharactersRoutineTests(unittest.TestCase):
         label, group, defaults = CATALOG["switch_characters"][:3]
         self.assertEqual(label, "Switch Characters")
         self.assertEqual(group, "Account & Fleet")
-        self.assertTrue(defaults["switch_to_next_character"])
+        self.assertNotIn("switch_to_next_character", defaults)  # retired dead option
         options = safe_options("switch_characters", {})
         self.assertTrue(options["require_identity_proof"])
         self.assertTrue(options["never_close_or_relaunch_emulator"])

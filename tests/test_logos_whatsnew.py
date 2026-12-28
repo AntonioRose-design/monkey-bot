@@ -95,8 +95,10 @@ console.log(JSON.stringify(out));
                     self.assertNotEqual(entry["badge"], "Coming", entry)
 
     def test_universes_never_mixed(self) -> None:
-        self.assertIn("Self-Healing is now automatic", self.out["monkeybotHtml"])
-        self.assertNotIn("Self-Healing is now automatic", self.out["emulatorHtml"])
+        # Cap-14 rotation dropped the oldest MonkeyBot entry
+        # ("Self-Healing is now automatic"); pin a surviving title.
+        self.assertIn("Membership pricing: Basic $10", self.out["monkeybotHtml"])
+        self.assertNotIn("Membership pricing: Basic $10", self.out["emulatorHtml"])
         self.assertIn("MultiPlayer actually connects", self.out["emulatorHtml"])
         self.assertNotIn("MultiPlayer actually connects", self.out["monkeybotHtml"])
 
