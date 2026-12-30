@@ -22,7 +22,7 @@
        (requirements-runtime.lock; no dev tools), optionally installs
        the Tesseract OCR executable via winget (UB-Mannheim.TesseractOCR,
        non-fatal if unavailable), creates the Desktop / Start Menu
-       shortcuts, and launches Ant Legion Universe.
+       shortcuts, and launches Ant Legion Multiverse.
 
   Re-running this script is the update path: it fast-forwards and
   re-runs the setup. It never deletes your data folder, .env, or venv.
@@ -104,5 +104,5 @@ if (Test-Path $versionFile) {
     $match = Select-String -Path $versionFile -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
     if ($match) { Write-Step "MonkeyBot v$($match.Matches[0].Groups[1].Value) installed at $InstallDir." }
 }
-Write-Step 'Done. Launch "Ant Legion Universe" or "MonkeyBot Desktop" from your Desktop / Start Menu.'
+Write-Step 'Done. Launch "Ant Legion Multiverse" or "MonkeyBot Desktop" from your Desktop / Start Menu.'
 Write-Step 'Updates: re-run this installer, or use the in-app update prompt (python -m app.update_check --apply).'

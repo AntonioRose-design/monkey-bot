@@ -401,7 +401,7 @@ No uninstall, `pm clear`, or factory reset is issued, preserving game login
 data stored in the guest. A cross-process lock serializes shared-image updates.
 
 
-## Ant Legion Universe documentation
+## Ant Legion Multiverse documentation
 
 - [MonkeyBot documentation hub](index.html)
 - [Cross-repository upgrade status](UNIVERSE_UPGRADE_STATUS.md)

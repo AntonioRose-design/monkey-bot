@@ -1,7 +1,7 @@
 # MonkeyBot
 
 **One game deep: a local Ant Legion control deck that runs on your own PC.**
-MonkeyBot is one of the four Ant Legion Universes, alongside AccountMaster,
+MonkeyBot is one of the four universes in the Ant Legion Multiverse, alongside AccountMaster,
 Ant META, and MultiPlayer. It drives your local emulator over ADB, reads the
 screen before it taps, and blocks diamond-spend prompts instead of guessing.
 

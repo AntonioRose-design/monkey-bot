@@ -1,4 +1,4 @@
-"""Generate the four Ant Legion Universe desktop icon assets."""
+"""Generate the four Ant Legion Multiverse desktop icon assets."""
 from __future__ import annotations
 from pathlib import Path
 import sys

@@ -1,4 +1,4 @@
-/* Ant Legion Universe — per-universe identity restyle (Antonio, 2026-12-24).
+/* Ant Legion Multiverse — per-universe identity restyle (Antonio, 2026-12-24).
    Each universe is a unique enhanced experience: no same theme color or
    style, super super modern. This module is the ONLY place the MonkeyBot /
    Monkey Emulator identities are applied, so it can land without touching

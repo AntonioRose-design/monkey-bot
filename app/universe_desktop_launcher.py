@@ -1,4 +1,4 @@
-"""Native Ant Legion Universe desktop shell for Windows and Linux/ChromeOS."""
+"""Native Ant Legion Multiverse desktop shell for Windows and Linux/ChromeOS."""
 from __future__ import annotations
 
 import logging
@@ -17,7 +17,7 @@ PORT = 8000
 BASE_URL = f"http://{HOST}:{PORT}"
 HEALTH_URL = f"{BASE_URL}/api/health"
 UNIVERSE_URL = os.getenv("ANT_LEGION_UNIVERSE_URL", "https://accountmaster.pages.dev").strip()
-TITLE = "Ant Legion Universe"
+TITLE = "Ant Legion Multiverse"
 ICON_PNG = ROOT / "assets" / "icons" / "ant_legion_universe.png"
 LOG_DIR = Path(os.getenv("LOCALAPPDATA") or Path.home() / ".local" / "share" / "AntLegionUniverse")
 LOG_PATH = LOG_DIR / "universe-desktop.log"
@@ -35,7 +35,7 @@ h1{font-size:clamp(25px,5vw,39px);letter-spacing:.08em;margin:12px 0 8px;font-we
 .percent{display:flex;justify-content:space-between;margin:11px 0 24px;font:800 11px ui-monospace,monospace;color:#fcd34d}
 .steps{display:grid;gap:11px;text-align:left;max-width:510px;margin:auto}.step{display:flex;align-items:center;gap:11px;color:#687386;font:700 11px ui-monospace,monospace;letter-spacing:.04em}.dot{width:8px;height:8px;border-radius:50%;background:#374151;box-shadow:0 0 0 4px rgba(255,255,255,.025)}.step.active{color:#fef3c7}.step.active .dot{background:#facc15;box-shadow:0 0 14px #facc15}.step.done{color:#d6a83d}.step.done .dot{background:#d6a83d}
 .credit{margin-top:31px;color:#64748b;font:800 8px ui-monospace,monospace;letter-spacing:.2em}
-</style></head><body><main class="shell"><div class="eyebrow">CO-FOUNDERS BEARD / MONKEY PRESENT</div><h1>ANT LEGION UNIVERSE</h1><p class="sub">ALL UNIVERSES • ONE LEGION</p><div class="track"><div class="fill" id="fill"></div></div><div class="percent"><span id="status">INITIALIZING</span><b id="pct">0%</b></div><div class="steps"><div class="step active" id="s1"><i class="dot"></i>Initializing Local Execution Engine...</div><div class="step" id="s2"><i class="dot"></i>Connecting Universe Bridge (localhost:8000)...</div><div class="step" id="s3"><i class="dot"></i>Loading Ant Legion Universe...</div></div></main>
+</style></head><body><main class="shell"><div class="eyebrow">CO-FOUNDERS BEARD / MONKEY PRESENT</div><h1>ANT LEGION MULTIVERSE</h1><p class="sub">ALL UNIVERSES • ONE LEGION</p><div class="track"><div class="fill" id="fill"></div></div><div class="percent"><span id="status">INITIALIZING</span><b id="pct">0%</b></div><div class="steps"><div class="step active" id="s1"><i class="dot"></i>Initializing Local Execution Engine...</div><div class="step" id="s2"><i class="dot"></i>Connecting Multiverse Bridge (localhost:8000)...</div><div class="step" id="s3"><i class="dot"></i>Loading Ant Legion Multiverse...</div></div></main>
 <script>window.setProgress=(n,label)=>{n=Math.max(0,Math.min(100,Number(n)||0));document.getElementById('fill').style.width=n+'%';document.getElementById('pct').textContent=Math.round(n)+'%';if(label)document.getElementById('status').textContent=label.toUpperCase();['s1','s2','s3'].forEach((id,i)=>{let e=document.getElementById(id);e.classList.toggle('active',n<(i+1)*34&&n>=i*34);e.classList.toggle('done',n>=(i+1)*34)})};</script></body></html>"""
 
 
@@ -195,8 +195,8 @@ def _run_windows() -> int:
         # check never blocks the visual transition or leaves progress at 0%.
         for value, label, delay in (
             (35, "INITIALIZING LOCAL ENGINE", .35),
-            (70, "CONNECTING UNIVERSE BRIDGE", .55),
-            (100, "LOADING ANT LEGION UNIVERSE", .60),
+            (70, "CONNECTING MULTIVERSE BRIDGE", .55),
+            (100, "LOADING ANT LEGION MULTIVERSE", .60),
         ):
             try:
                 window.evaluate_js(f"window.setProgress({value},{label!r})")
@@ -205,7 +205,7 @@ def _run_windows() -> int:
                 return
             time.sleep(delay)
         ready = _health_ready(timeout=.10)
-        final_label = "UNIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE STARTING"
+        final_label = "MULTIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE STARTING"
         try:
             window.evaluate_js(f"window.setProgress(100,{final_label!r})")
             time.sleep(max(0, 2.4 - (time.monotonic() - start)))
@@ -263,7 +263,7 @@ def _run_linux() -> int:
         else:
             ready = _health_ready(timeout=.01)
             progress = 100
-            label = "UNIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE STARTING"
+            label = "MULTIVERSE ONLINE" if ready else "PORTAL AVAILABLE — LOCAL ENGINE STARTING"
             view.page().runJavaScript(f"window.setProgress(100,{label!r})")
         # Always leave the splash on a bounded schedule. The localhost engine
         # continues independently if it is slower than the portal transition.
@@ -306,7 +306,7 @@ def main() -> int:
     try:
         return _run_windows() if os.name == "nt" else _run_linux()
     except Exception:
-        logging.exception("Ant Legion Universe Desktop failed to launch.")
+        logging.exception("Ant Legion Multiverse Desktop failed to launch.")
         _shutdown_engine()
         raise
     finally:

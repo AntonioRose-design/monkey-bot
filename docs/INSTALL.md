@@ -21,7 +21,7 @@ irm https://raw.githubusercontent.com/AntonioRose-design/monkey-bot/main/install
    local changes is never overwritten**; the script stops and tells you.
 3. Runs [`install_windows.ps1`](../install_windows.ps1), which creates
    the `.venv`, installs dependencies, generates icons, creates the
-   Desktop / Start Menu shortcuts (Ant Legion Universe, MonkeyBot
+   Desktop / Start Menu shortcuts (Ant Legion Multiverse, MonkeyBot
    Desktop, Monkey MultiPlayer), and launches the app.
 
 Options: `-InstallDir <path>` for a different location, `-NoLaunch` to

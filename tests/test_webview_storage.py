@@ -2,7 +2,7 @@
 
 pywebview defaults private_mode=True, wiping localStorage (where the
 AccountMaster Supabase session lives) on every close, so Antonio had to
-retype email/password on every Ant Legion Universe desktop launch despite
+retype email/password on every Ant Legion Multiverse desktop launch despite
 "Remember me" being checked.
 """
 import json

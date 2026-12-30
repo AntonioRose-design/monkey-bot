@@ -72,7 +72,7 @@ DESKTOP
 # ---- tarball -------------------------------------------------------------
 mkdir -p "$PAYLOAD/share/applications"
 write_desktop "$PAYLOAD/share/applications/ant-legion-universe.desktop" \
-  "Ant Legion Universe" "Four connected Ant Legion universes" \
+  "Ant Legion Multiverse" "Four connected universes, one Legion" \
   "app.universe_desktop_launcher" "ant_legion_universe" "monkeybot"
 write_desktop "$PAYLOAD/share/applications/monkeybot-desktop.desktop" \
   "MonkeyBot Desktop" "Local Ant Legion automation control center" \

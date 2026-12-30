@@ -46,7 +46,7 @@ class DesktopShellControlTests(unittest.TestCase):
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
         linux = (ROOT / "install_linux.sh").read_text(encoding="utf-8")
         windows_apps = [line.split("Name = '", 1)[1].split("'", 1)[0] for line in windows.splitlines() if line.lstrip().startswith("@{ Name = '")]
-        self.assertEqual(windows_apps, ["Ant Legion Universe", "MonkeyBot Desktop", "Monkey MultiPlayer"])
+        self.assertEqual(windows_apps, ["Ant Legion Multiverse", "MonkeyBot Desktop", "Monkey MultiPlayer"])
         self.assertIn("Monkey Emulator.lnk", windows)
         self.assertNotIn("@{ Name = 'Monkey Emulator';", windows)
         self.assertIn('rm -f "$APP_DIR/monkey-emulator.desktop"', linux)
