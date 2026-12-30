@@ -119,8 +119,9 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
                    "accountmaster" + "%2epages%2edev"]
         suffixes = {".py", ".html", ".js", ".json", ".md", ".ps1", ".sh",
                     ".bat", ".txt", ".iss", ".yml", ".yaml", ".css",
-                    ".webmanifest", ".svg", ".toml", ".example", ""}
-        surfaces = ["app", "docs", "scripts", "installer", "packaging",
+                    ".webmanifest", ".svg", ".toml", ".example", ".xml", ".ini",
+                    ".cfg", ".desktop", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ""}
+        surfaces = [".github", "app", "docs", "scripts", "installer", "packaging",
                     "data", "qa", "tools", "assets", "tests"]
         offenders = []
         paths = []

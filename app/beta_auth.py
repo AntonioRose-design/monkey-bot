@@ -174,6 +174,10 @@ def _validate_return_target(request: Request, candidate: str = "") -> str:
             for value in os.getenv("MONKEY_BOT_AUTH_ALLOWED_REDIRECTS", "").split(",")
             if value.strip()
         }
+        # Enrolled machines pre-rename: an allowlist still naming the exact
+        # legacy portal origin also allows the Multiverse portal origin.
+        if "https://accountmaster" + ".pages.dev" in {item.lower() for item in allowed_origins}:
+            allowed_origins.add("https://ant-legion-multiverse.pages.dev")
         origin = f"{parsed.scheme}://{parsed.netloc}".lower()
         local_loopback = _is_loopback_hostname(parsed.hostname)
         if not local_loopback and origin not in {item.lower() for item in allowed_origins}:

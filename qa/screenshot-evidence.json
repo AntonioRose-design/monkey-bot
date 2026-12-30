@@ -42,6 +42,38 @@
           "viewport": "mobile"
         }
       ]
+    },
+    {
+      "base_ref": "5c45ea43e6b285601d2bc4522c9bfd8da8b967cf",
+      "files": [
+        "app/static/index.html",
+        "app/static/multiplayer.html",
+        "app/static/logos-whatsnew.js"
+      ],
+      "overlap": "pass",
+      "page": "MonkeyBot Desktop sign-in + MultiPlayer (Multiverse URL cutover links)",
+      "screenshots": [
+        {
+          "path": "qa/screenshots/multiverse-url-desktop-1440.png",
+          "sha256": "4908e5ec554706ec7742846a26f552d1372620146caa9730f99d30b4ba11c0bc",
+          "viewport": "desktop"
+        },
+        {
+          "path": "qa/screenshots/multiverse-url-mobile-390.png",
+          "sha256": "0e1644402fa8f65941bcedc7607137d12cd0a7021ed2fad77ec0cb79463f7f60",
+          "viewport": "mobile"
+        },
+        {
+          "path": "qa/screenshots/multiverse-url-multiplayer-desktop-1440.png",
+          "sha256": "d4fc93aa32a3995ed413944f9b3d76a931ad2ebc1eab4316ac7e65fcb422c88b",
+          "viewport": "desktop"
+        },
+        {
+          "path": "qa/screenshots/multiverse-url-multiplayer-mobile-390.png",
+          "sha256": "093514c0a4dc3fc82dc7f60619b63461196370c03d8dd987f0003328a3ad7993",
+          "viewport": "mobile"
+        }
+      ]
     }
   ],
   "version": 1

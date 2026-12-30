@@ -99,7 +99,7 @@ def forward_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
     except (URLError, TimeoutError, ValueError) as exc:
         return {"delivered": [], "error": f"Multiverse scan endpoint unreachable: {exc}"}
     if not result.get("ok") or not result.get("delivered"):
-        return {"delivered": [], "error": f"AccountMaster did not deliver: {result.get('error', 'unknown')}"}
+        return {"delivered": [], "error": f"Ant Legion Multiverse did not deliver: {result.get('error', 'unknown')}"}
     return result
 
 
