@@ -47,8 +47,11 @@ def generate() -> list[Path]:
     if not multiverse_png.is_file():
         raise FileNotFoundError(f"Approved Multiverse icon missing: {multiverse_png}")
     with Image.open(multiverse_png) as artwork:
-        definitions["ant_legion_multiverse"] = artwork.convert("RGBA").resize(
-            (SIZE, SIZE), Image.Resampling.LANCZOS
+        artwork.load()
+        definitions["ant_legion_multiverse"] = (
+            artwork.convert("RGBA")
+            .resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+            .copy()
         )
     # Hyphen aliases: the standalone desktop-icons package
     # (ant-legion-desktop-icons.zip / Refresh-Desktop-Icons.ps1) points

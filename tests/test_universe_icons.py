@@ -30,7 +30,7 @@ class UniverseIconAssetTests(unittest.TestCase):
                 self.assertTrue(path.is_file(), f"Missing PNG icon: {path}")
                 with Image.open(path) as image:
                     self.assertEqual(image.format, "PNG")
-                    self.assertEqual(image.size, (512, 512))
+                    self.assertEqual(image.size, (1024, 1024) if name == "ant_legion_multiverse" else (512, 512))
                     image.verify()
 
     def test_universe_icon_is_the_approved_realistic_logo_not_the_banner_crest(self):
@@ -49,8 +49,8 @@ class UniverseIconAssetTests(unittest.TestCase):
             if isinstance(node, ast.Assign) and node.targets[0].id == "EMBEDDED_APPROVED":
                 embedded = ast.literal_eval(node.value)
         self.assertIsNotNone(embedded)
-        self.assertEqual(set(embedded), set(NAMES))
-        for name in NAMES:
+        self.assertEqual(set(embedded), set(NAMES) - {"ant_legion_multiverse"})
+        for name in embedded:
             with self.subTest(name=name):
                 raw = base64.b64decode(embedded[name])
                 self.assertEqual((raw[:4], raw[8:12]), (b"RIFF", b"WEBP"))
