@@ -763,8 +763,18 @@ async def _ant_legion_update_monitor_loop():
     interval = max(60, min(interval, 86400))
     while True:
         await asyncio.sleep(interval)
+        # Shield the in-flight check: shutdown cancellation must wait for
+        # its worker thread (and any DB handle it holds) to finish instead
+        # of abandoning it -- an orphaned handle blocks Windows cleanup.
+        check = asyncio.ensure_future(_run_ant_legion_update_check_once())
         try:
-            await _run_ant_legion_update_check_once()
+            await asyncio.shield(check)
+        except asyncio.CancelledError:
+            try:
+                await check
+            except Exception:
+                logging.getLogger(__name__).warning("Ant Legion background update check failed during shutdown")
+            raise
         except Exception as exc:
             logging.getLogger(__name__).warning("Ant Legion background update check failed: %s", str(exc)[:400])
 
