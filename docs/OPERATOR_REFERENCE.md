@@ -426,7 +426,7 @@ these without first proving which copy is live/imported:
   (Inno Setup), `MonkeyBot-Desktop.bat` (current desktop),
   `Launch-Monkey-Bot.bat` (legacy tunnel workflow),
   `Create-MonkeyBot-Desktop-Shortcut.bat`, `Create-MonkeyBot-Desktop.sh`,
-  `Create-Ant-Legion-Universe-Desktop.sh`.
+  `Create-Ant-Legion-Multiverse-Desktop.sh`.
 - **Vision generations:** `app/vision_intelligence.py`,
   `app/vision_intelligence_v3.py`, `app/vision_intelligence_v4.py`,
   `app/vision_intelligence_v5.py`, `app/vision_intelligence_v7.py`, plus

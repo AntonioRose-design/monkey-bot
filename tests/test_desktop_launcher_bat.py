@@ -22,7 +22,7 @@ MODULE_LAUNCHERS = {
     "install_windows.ps1": "-m app.desktop_launcher",
     "installer/MonkeyBot.iss": "-m app.universe_desktop_launcher",
     "scripts/launch_monkeybot_linux.sh": "-m app.linux_desktop_launcher",
-    "Create-Ant-Legion-Universe-Desktop.sh": "-m app.universe_desktop_launcher",
+    "Create-Ant-Legion-Multiverse-Desktop.sh": "-m app.universe_desktop_launcher",
     # install_linux.sh passes the module to its entry writer, which
     # emits Exec=... -m $module; pin both halves.
     "install_linux.sh": "-m $module",
