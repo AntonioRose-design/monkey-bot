@@ -84,7 +84,11 @@ def generate() -> list[Path]:
                 except Exception:
                     same_png = False
             if not same_png:
-                png_image.save(png, "PNG", optimize=True)
+                source_png = OUT / f"{name}.png"
+                if stem != name and source_png.is_file():
+                    png.write_bytes(source_png.read_bytes())
+                else:
+                    png_image.save(png, "PNG", optimize=True)
             import io
             ico_buf = io.BytesIO()
             image.save(
