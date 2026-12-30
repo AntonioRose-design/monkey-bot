@@ -70,7 +70,7 @@ def generate() -> list[Path]:
         for stem in (name, aliases[name]):
             png = OUT / f"{stem}.png"
             ico = OUT / f"{stem}.ico"
-            image.resize((512, 512), Image.Resampling.LANCZOS).save(png, "PNG", optimize=True)
+            image.save(png, "PNG", optimize=True) if name == "ant_legion_multiverse" else image.resize((512, 512), Image.Resampling.LANCZOS).save(png, "PNG", optimize=True)
             image.save(
                 ico, "ICO",
                 sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
