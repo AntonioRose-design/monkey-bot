@@ -2,6 +2,7 @@
 # MonkeyBot Linux (Debian/Ubuntu, incl. ChromeOS Crostini) source install.
 # For a packaged install use the tarball/.deb from
 # packaging/linux/build_linux_release.sh instead.
+rm -f "$HOME/.local/share/applications/ant-legion-universe.desktop" "$HOME/.local/share/icons/hicolor/512x512/apps/ant_legion_universe.png"
 set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"

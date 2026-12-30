@@ -35,6 +35,8 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertNotIn("localhost", SPLASH_HTML)
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
         self.assertIn("multiverse-loading.webp", launcher)
+        self.assertTrue((ROOT / "assets" / "multiverse-loading.webp").is_file())
+        self.assertIn("data:image/webp;base64,", SPLASH_HTML)
 
     def test_splash_has_no_crown_and_uses_founder_credit_above_title(self):
         self.assertNotIn("♛", SPLASH_HTML)

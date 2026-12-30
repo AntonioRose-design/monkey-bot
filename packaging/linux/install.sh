@@ -9,6 +9,7 @@ BIN_DIR="$HOME/.local/bin"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_THEME="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
 
+rm -f "$APP_DIR/ant-legion-universe.desktop" "$ICON_THEME/512x512/apps/ant_legion_universe.png"
 mkdir -p "$DEST" "$BIN_DIR" "$APP_DIR" "$ICON_THEME/512x512/apps"
 # Preserve user data across upgrades: never overwrite an existing data/.
 tar --exclude='./data' -cf - -C "$SRC" . | tar -xf - -C "$DEST"
