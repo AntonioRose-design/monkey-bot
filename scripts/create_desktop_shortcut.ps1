@@ -34,7 +34,7 @@ if ([string]::IsNullOrWhiteSpace($PythonwPath) -or -not (Test-Path -LiteralPath 
 }
 
 $apps = @(
-    @{ Name = 'Ant Legion Multiverse'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Multiverse - all four Universes, one Legion' },
+    @{ Name = 'Ant Legion Multiverse'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_multiverse.ico'); Description = 'Ant Legion Multiverse - nine universes, one Legion' },
     @{ Name = 'MonkeyBot Desktop';   Args = '-m app.desktop_launcher';          Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico');   Description = 'MonkeyBot Desktop - local LDPlayer and Ant Legion control deck' },
     @{ Name = 'Monkey MultiPlayer';  Args = '-m app.multiplayer_launcher --icon monkey_multiplayer'; Icon = (Join-Path $iconRoot 'monkey_multiplayer.ico'); Description = 'Monkey MultiPlayer - Ant Legion Android instance manager' }
 )
@@ -79,6 +79,12 @@ foreach ($legacyPath in @(
 if ((Test-Path -LiteralPath $legacyFolder) -and -not (Get-ChildItem -LiteralPath $legacyFolder -Force)) {
     Remove-Item -LiteralPath $legacyFolder -Force
 }
+# Clean-replace pre-rename icon files.
+foreach ($staleIcon in @('ant_legion_universe.ico','ant_legion_universe.png','ant-legion-universe.ico','ant-legion-universe.png')) {
+    $stalePath = Join-Path $iconRoot $staleIcon
+    if (Test-Path -LiteralPath $stalePath) { Remove-Item -LiteralPath $stalePath -Force }
+}
+
 $shell = New-Object -ComObject WScript.Shell
 $failures = @()
 foreach ($app in $apps) {

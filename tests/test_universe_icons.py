@@ -8,7 +8,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 ICON_ROOT = ROOT / "assets" / "icons"
 NAMES = (
-    "ant_legion_universe",
+    "ant_legion_multiverse",
     "monkeybot_desktop",
     "monkey_multiplayer",
     "monkey_emulator",
@@ -108,7 +108,7 @@ class UniverseIconAssetTests(unittest.TestCase):
         # The standalone desktop-icons package points shortcuts at
         # hyphen filenames; regeneration must refresh those too.
         aliases = {
-            "ant_legion_universe": "ant-legion-universe",
+            "ant_legion_multiverse": "ant-legion-multiverse",
             "monkeybot_desktop": "monkeybot-desktop",
             "monkey_multiplayer": "monkey-multiplayer",
             "monkey_emulator": "monkey-emulator",
@@ -125,7 +125,7 @@ class UniverseIconAssetTests(unittest.TestCase):
         script = (ROOT / "scripts" / "create_desktop_shortcut.ps1").read_text(encoding="utf-8")
         for name in ("Ant Legion Multiverse", "MonkeyBot Desktop", "Monkey MultiPlayer"):
             self.assertIn(name, script)
-        for icon in ("ant_legion_universe.ico", "monkeybot_desktop.ico", "monkey_multiplayer.ico"):
+        for icon in ("ant_legion_multiverse.ico", "monkeybot_desktop.ico", "monkey_multiplayer.ico"):
             self.assertIn(icon, script)
         self.assertIn('$shortcut.IconLocation = "$($app.Icon),0"', script)
         self.assertIn("User Pinned\\TaskBar", script)
@@ -146,7 +146,7 @@ class UniverseIconAssetTests(unittest.TestCase):
         self.assertIn('ICON_ROOT="$ROOT/assets/icons"', script)
         # Three Linux desktop entries; monkey_emulator is the legacy
         # duplicate entry the installer removes, not an entry it writes.
-        self.assertIn("for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do", script)
+        self.assertIn("for name in ant_legion_multiverse monkeybot_desktop monkey_multiplayer; do", script)
         self.assertIn('test -s "$ICON_ROOT/$name.png"', script)
         self.assertIn('install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/512x512/apps/$name.png"', script)
         # Icon is a hicolor theme name (installed above), not an absolute

@@ -30,7 +30,7 @@ def ensure_desktop_icons(repository_root: Path) -> tuple[Path, Path, Path]:
     icons = root / "assets" / "icons"
     icons.mkdir(parents=True, exist_ok=True)
     if generated_icons.resolve() != icons.resolve():
-        for name in ("ant_legion_universe", "monkeybot_desktop", "monkey_multiplayer", "monkey_emulator"):
+        for name in ("ant_legion_multiverse", "monkeybot_desktop", "monkey_multiplayer", "monkey_emulator"):
             for suffix in (".png", ".ico"):
                 source = generated_icons / (name + suffix)
                 if source.is_file():

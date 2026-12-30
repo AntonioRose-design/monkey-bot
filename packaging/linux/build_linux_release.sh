@@ -43,7 +43,7 @@ mkdir -p "$ICON_DIR"
 if python3 -c 'import PIL' >/dev/null 2>&1 && [[ -f "$PAYLOAD/scripts/generate_universe_icons.py" ]]; then
   python3 "$PAYLOAD/scripts/generate_universe_icons.py" >/dev/null || true
 fi
-for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
+for name in ant_legion_multiverse monkeybot_desktop monkey_multiplayer; do
   [[ -s "$ICON_DIR/$name.png" ]] || { echo "Missing icon: $name.png" >&2; exit 1; }
 done
 
@@ -71,9 +71,9 @@ DESKTOP
 
 # ---- tarball -------------------------------------------------------------
 mkdir -p "$PAYLOAD/share/applications"
-write_desktop "$PAYLOAD/share/applications/ant-legion-universe.desktop" \
-  "Ant Legion Multiverse" "Four connected universes, one Legion" \
-  "app.universe_desktop_launcher" "ant_legion_universe" "monkeybot"
+write_desktop "$PAYLOAD/share/applications/ant-legion-multiverse.desktop" \
+  "Ant Legion Multiverse" "Nine universes, one Legion" \
+  "app.universe_desktop_launcher" "ant_legion_multiverse" "monkeybot"
 write_desktop "$PAYLOAD/share/applications/monkeybot-desktop.desktop" \
   "MonkeyBot Desktop" "Local Ant Legion automation control center" \
   "app.linux_desktop_launcher" "monkeybot_desktop" "monkeybot"
@@ -97,11 +97,11 @@ if command -v dpkg-deb >/dev/null 2>&1; then
 exec env MONKEYBOT_PAYLOAD=/opt/monkeybot /opt/monkeybot/monkeybot "$@"
 WRAPPER
   chmod 0755 "$DEB/usr/bin/monkeybot"
-  for entry in ant-legion-universe monkeybot-desktop monkey-multiplayer; do
+  for entry in ant-legion-multiverse monkeybot-desktop monkey-multiplayer; do
     install -m 0644 "$PAYLOAD/share/applications/$entry.desktop" \
       "$DEB/usr/share/applications/$entry.desktop"
   done
-  for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
+  for name in ant_legion_multiverse monkeybot_desktop monkey_multiplayer; do
     install -m 0644 "$ICON_DIR/$name.png" \
       "$DEB/usr/share/icons/hicolor/512x512/apps/$name.png"
   done
@@ -139,7 +139,7 @@ chmod 0755 "$APPDIR/AppRun"
 install -m 0644 "$PAYLOAD/share/applications/monkeybot-desktop.desktop" \
   "$APPDIR/monkeybot-desktop.desktop"
 install -m 0644 "$ICON_DIR/monkeybot_desktop.png" "$APPDIR/monkeybot_desktop.png"
-for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
+for name in ant_legion_multiverse monkeybot_desktop monkey_multiplayer; do
   install -m 0644 "$ICON_DIR/$name.png" \
     "$APPDIR/usr/share/icons/hicolor/512x512/apps/$name.png"
 done

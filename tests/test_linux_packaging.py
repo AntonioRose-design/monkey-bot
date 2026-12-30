@@ -25,7 +25,7 @@ class LinuxPackagingTests(unittest.TestCase):
         for relative in (
             "install_linux.sh",
             "Create-MonkeyBot-Desktop.sh",
-            "Create-Ant-Legion-Universe-Desktop.sh",
+            "Create-Ant-Legion-Multiverse-Desktop.sh",
             "packaging/linux/build_linux_release.sh",
             "packaging/linux/monkeybot-launcher.sh",
         ):
@@ -45,7 +45,7 @@ class LinuxPackagingTests(unittest.TestCase):
         for relative in (
             "install_linux.sh",
             "Create-MonkeyBot-Desktop.sh",
-            "Create-Ant-Legion-Universe-Desktop.sh",
+            "Create-Ant-Legion-Multiverse-Desktop.sh",
         ):
             text = read(relative)
             self.assertNotIn('Path="', text, relative)
@@ -55,7 +55,7 @@ class LinuxPackagingTests(unittest.TestCase):
     def test_build_produces_tar_deb_appimage_and_checksums(self):
         build = read("packaging/linux/build_linux_release.sh")
         for token in (".tar.gz", "dpkg-deb", "appimagetool", "SHA256SUMS",
-                      "ant-legion-universe.desktop",
+                      "ant-legion-multiverse.desktop",
                       "monkeybot-desktop.desktop",
                       "monkey-multiplayer.desktop"):
             self.assertIn(token, build)
@@ -72,7 +72,7 @@ class LinuxPackagingTests(unittest.TestCase):
         self.assertIn("upload-artifact", workflow)
         self.assertIn("sha256sum -c", workflow)
         for script in ("install_linux.sh", "Create-MonkeyBot-Desktop.sh",
-                       "Create-Ant-Legion-Universe-Desktop.sh"):
+                       "Create-Ant-Legion-Multiverse-Desktop.sh"):
             self.assertIn(f"bash -n {script}", workflow)
 
 

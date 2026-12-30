@@ -24,12 +24,17 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
             "CO-FOUNDERS BEARD / MONKEY PRESENT",
             "CO-FOUNDERS BEARD / MONKEY PRESENT",
             "Initializing Local Execution Engine...",
-            "Connecting Multiverse Bridge (localhost:8000)...",
+            "Connecting Multiverse Bridge...",
             "Loading Ant Legion Multiverse...",
             "window.setProgress",
             "0%",
         ):
             self.assertIn(phrase, SPLASH_HTML)
+        # Approved nine-planet art, whole scene, no localhost jargon.
+        self.assertIn("object-fit:contain", SPLASH_HTML)
+        self.assertNotIn("localhost", SPLASH_HTML)
+        launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn("multiverse-loading.webp", launcher)
 
     def test_splash_has_no_crown_and_uses_founder_credit_above_title(self):
         self.assertNotIn("♛", SPLASH_HTML)
@@ -41,7 +46,7 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertIn("elapsed >= 2.4", launcher)
 
     def test_icon_is_generated_by_installer_and_native_window_uses_it(self):
-        self.assertEqual(ICON_PNG, ROOT / "assets" / "icons" / "ant_legion_universe.png")
+        self.assertEqual(ICON_PNG, ROOT / "assets" / "icons" / "ant_legion_multiverse.png")
         generator = (ROOT / "scripts" / "generate_universe_icons.py").read_text(encoding="utf-8")
         # Clean replacement: embedded approved art only, no drawn
         # fallback functions layered underneath.
@@ -52,9 +57,9 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertIn('ico = OUT / f"{stem}.ico"', generator)
         self.assertIn('(24, 24)', generator)
         self.assertIn('(128, 128)', generator)
-        self.assertIn('"ant_legion_universe":', generator)
+        self.assertIn('"ant_legion_multiverse":', generator)
         launcher = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
-        self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"icons\" / \"ant_legion_universe.ico\")", launcher)
+        self.assertIn("_apply_windows_window_icon(ROOT / \"assets\" / \"icons\" / \"ant_legion_multiverse.ico\")", launcher)
         self.assertIn("QIcon(str(ICON_PNG))", launcher)
 
     def test_universe_local_engine_process_does_not_flash_a_windows_console(self):
@@ -84,10 +89,10 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertIn("Reuse that engine rather than binding port 8000 twice", launcher)
 
     def test_linux_and_windows_installers_register_the_universe_app(self):
-        linux = (ROOT / "Create-Ant-Legion-Universe-Desktop.sh").read_text(encoding="utf-8")
+        linux = (ROOT / "Create-Ant-Legion-Multiverse-Desktop.sh").read_text(encoding="utf-8")
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
-        self.assertIn("ant-legion-universe.desktop", linux)
-        self.assertIn("ant-legion-universe.desktop", linux)
+        self.assertIn("ant-legion-multiverse.desktop", linux)
+        self.assertIn("ant-legion-multiverse.desktop", linux)
         self.assertIn("@{ Name = 'Ant Legion Multiverse'", windows)
         # Clean-replace: pre-rename shortcut is removed, not duplicated.
         self.assertIn("'Ant Legion Universe.lnk'", windows)
