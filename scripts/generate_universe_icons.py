@@ -85,12 +85,15 @@ def generate() -> list[Path]:
                     same_png = False
             if not same_png:
                 png_image.save(png, "PNG", optimize=True)
-            if not ico.is_file() or not same_png:
-                image.save(
-                    ico, "ICO",
-                    sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
-                           (64, 64), (128, 128), (256, 256)],
-                )
+            import io
+            ico_buf = io.BytesIO()
+            image.save(
+                ico_buf, "ICO",
+                sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
+                       (64, 64), (128, 128), (256, 256)],
+            )
+            if not ico.is_file() or ico.read_bytes() != ico_buf.getvalue():
+                ico.write_bytes(ico_buf.getvalue())
             created.extend([png, ico])
     return created
 
