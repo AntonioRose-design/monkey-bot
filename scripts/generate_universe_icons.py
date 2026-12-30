@@ -70,15 +70,27 @@ def generate() -> list[Path]:
             (OUT / (stale + suffix)).unlink(missing_ok=True)
     created = []
     for name, image in definitions.items():
+        png_image = image if name == "ant_legion_multiverse" else image.resize((512, 512), Image.Resampling.LANCZOS)
         for stem in (name, aliases[name]):
             png = OUT / f"{stem}.png"
             ico = OUT / f"{stem}.ico"
-            image.save(png, "PNG", optimize=True) if name == "ant_legion_multiverse" else image.resize((512, 512), Image.Resampling.LANCZOS).save(png, "PNG", optimize=True)
-            image.save(
-                ico, "ICO",
-                sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
-                       (64, 64), (128, 128), (256, 256)],
-            )
+            # Idempotent: never dirty tracked icon files when pixels match.
+            same_png = False
+            if png.is_file():
+                try:
+                    with Image.open(png) as existing:
+                        existing.load()
+                        same_png = existing.convert("RGBA").tobytes() == png_image.convert("RGBA").tobytes() and existing.size == png_image.size
+                except Exception:
+                    same_png = False
+            if not same_png:
+                png_image.save(png, "PNG", optimize=True)
+            if not ico.is_file() or not same_png:
+                image.save(
+                    ico, "ICO",
+                    sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
+                           (64, 64), (128, 128), (256, 256)],
+                )
             created.extend([png, ico])
     return created
 
