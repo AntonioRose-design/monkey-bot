@@ -83,12 +83,12 @@ def generate() -> list[Path]:
                         same_png = existing.convert("RGBA").tobytes() == png_image.convert("RGBA").tobytes() and existing.size == png_image.size
                 except Exception:
                     same_png = False
-            if not same_png:
-                source_png = OUT / f"{name}.png"
-                if stem != name and source_png.is_file():
+            source_png = OUT / f"{name}.png"
+            if stem != name and source_png.is_file():
+                if not png.is_file() or png.read_bytes() != source_png.read_bytes():
                     png.write_bytes(source_png.read_bytes())
-                else:
-                    png_image.save(png, "PNG", optimize=True)
+            elif not same_png:
+                png_image.save(png, "PNG", optimize=True)
             import io
             ico_buf = io.BytesIO()
             image.save(
@@ -96,7 +96,11 @@ def generate() -> list[Path]:
                 sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
                        (64, 64), (128, 128), (256, 256)],
             )
-            if not ico.is_file() or ico.read_bytes() != ico_buf.getvalue():
+            source_ico = OUT / f"{name}.ico"
+            if stem != name and source_ico.is_file():
+                if not ico.is_file() or ico.read_bytes() != source_ico.read_bytes():
+                    ico.write_bytes(source_ico.read_bytes())
+            elif not ico.is_file() or ico.read_bytes() != ico_buf.getvalue():
                 ico.write_bytes(ico_buf.getvalue())
             created.extend([png, ico])
     return created
