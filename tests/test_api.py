@@ -339,13 +339,13 @@ class RegistryTests(unittest.TestCase):
 
     def test_localtunnel_cors_preflight_allows_bypass_reminder_header(self):
         response = TestClient(app).options('/health', headers={
-            'Origin': 'https://accountmaster.pages.dev',
+            'Origin': 'https://ant-legion-multiverse.pages.dev',
             'Access-Control-Request-Method': 'GET',
             'Access-Control-Request-Headers': 'authorization,bypass-tunnel-reminder',
         })
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers.get('access-control-allow-origin'),
-                         'https://accountmaster.pages.dev')
+                         'https://ant-legion-multiverse.pages.dev')
         allowed_headers = response.headers.get('access-control-allow-headers', '').lower()
         self.assertIn('bypass-tunnel-reminder', allowed_headers)
 
@@ -835,13 +835,13 @@ class RegistryTests(unittest.TestCase):
 
     def test_cors_allows_pages_dev_subdomains(self):
         response = self.client.options('/api/accounts', headers={
-            'Origin': 'https://accountmaster.pages.dev',
+            'Origin': 'https://ant-legion-multiverse.pages.dev',
             'Access-Control-Request-Method': 'GET',
             'Access-Control-Request-Headers': 'authorization',
         })
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers.get('access-control-allow-origin'),
-                         'https://accountmaster.pages.dev')
+                         'https://ant-legion-multiverse.pages.dev')
 
     def test_cors_rejects_lookalike_quick_tunnel_domain(self):
         response = self.client.options('/api/accounts', headers={
@@ -960,13 +960,13 @@ class PrivateNetworkAccessCorsTests(unittest.TestCase):
         response = client.options(
             "/api/health",
             headers={
-                "Origin": "https://accountmaster.pages.dev",
+                "Origin": "https://ant-legion-multiverse.pages.dev",
                 "Access-Control-Request-Method": "GET",
                 "Access-Control-Request-Private-Network": "true",
             },
         )
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers.get("access-control-allow-origin"), "https://accountmaster.pages.dev")
+        self.assertEqual(response.headers.get("access-control-allow-origin"), "https://ant-legion-multiverse.pages.dev")
         self.assertEqual(response.headers.get("access-control-allow-private-network"), "true")
 
     def test_unapproved_origin_does_not_receive_private_network_permission(self):

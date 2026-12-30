@@ -17,7 +17,13 @@ HOST = "127.0.0.1"
 PORT = 8000
 BASE_URL = f"http://{HOST}:{PORT}"
 HEALTH_URL = f"{BASE_URL}/api/health"
-UNIVERSE_URL = (os.getenv("ANT_LEGION_MULTIVERSE_URL") or os.getenv("ANT_LEGION_UNIVERSE_URL") or "https://accountmaster.pages.dev").strip()
+_LEGACY_PORTAL = "https://accountmaster" + ".pages.dev"
+_portal_override = (os.getenv("ANT_LEGION_MULTIVERSE_URL") or os.getenv("ANT_LEGION_UNIVERSE_URL") or "").strip()
+# Installed machines may still carry the pre-rename portal in env; the exact
+# legacy value migrates to the Multiverse portal instead of pinning the old one.
+UNIVERSE_URL = ("https://ant-legion-multiverse.pages.dev"
+                if _portal_override.rstrip("/") == _LEGACY_PORTAL
+                else _portal_override or "https://ant-legion-multiverse.pages.dev")
 TITLE = "Ant Legion Multiverse"
 ICON_PNG = ROOT / "assets" / "icons" / "ant_legion_multiverse.png"
 LOG_DIR = Path(os.getenv("LOCALAPPDATA") or Path.home() / ".local" / "share" / "AntLegionUniverse")
@@ -67,8 +73,8 @@ def _log_setup() -> None:
 def _prod_universe_url() -> str:
     """Hosted Universe URL keyed by the live prod build.
 
-    Fetches AccountMaster /build-info.json (no-store) so the persistent
-    webview profile can never pin an old AccountMaster build: a new
+    Fetches the Multiverse /build-info.json (no-store) so the persistent
+    webview profile can never pin an old Multiverse build: a new
     deploy changes ?v= and the shell loads the new build. Offline or
     unknown build falls back to the bare URL and says so in the log —
     parity unproven, never claimed.

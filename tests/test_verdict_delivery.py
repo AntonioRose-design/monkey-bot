@@ -26,7 +26,7 @@ from app.run_verdict import (
     build_verdict, drain_outbox, emit_verdict, join_drain_threads)
 
 TOKEN = "test-token-" + "x" * 32
-ENDPOINT = "https://accountmaster.pages.dev/api/verdict-report"
+ENDPOINT = "https://ant-legion-multiverse.pages.dev/api/verdict-report"
 
 
 def _verdict(run_id="run-1"):
@@ -189,9 +189,9 @@ class VerdictDeliveryTests(unittest.TestCase):
         for endpoint, reason in (
                 ("https://evil.example.com/api/verdict-report",
                  "endpoint_not_allowlisted"),
-                ("https://accountmaster.pages.dev/api/other",
+                ("https://ant-legion-multiverse.pages.dev/api/other",
                  "endpoint_not_allowlisted"),
-                ("http://accountmaster.pages.dev/api/verdict-report",
+                ("http://ant-legion-multiverse.pages.dev/api/verdict-report",
                  "endpoint_not_https")):
             with self.subTest(endpoint=endpoint):
                 with mock.patch.dict(

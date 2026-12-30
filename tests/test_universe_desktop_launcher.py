@@ -10,11 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class UniverseDesktopLauncherTests(unittest.TestCase):
-    def test_launcher_targets_the_accountmaster_universe_portal_and_local_bridge(self):
+    def test_launcher_targets_the_multiverse_portal_and_local_bridge(self):
         self.assertEqual(TITLE, "Ant Legion Multiverse")
         self.assertEqual(HOST, "127.0.0.1")
         self.assertEqual(PORT, 8000)
         self.assertEqual(HEALTH_URL, "http://127.0.0.1:8000/api/health")
+        launcher_src = (ROOT / "app" / "universe_desktop_launcher.py").read_text(encoding="utf-8")
+        self.assertIn('or "https://ant-legion-multiverse.pages.dev")', launcher_src)
         self.assertTrue(UNIVERSE_URL.startswith("https://"))
 
     def test_splash_contains_all_requested_branding_and_live_startup_steps(self):
@@ -108,6 +110,32 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         self.assertIn("trusted HTTPS Pages portal", api)
         self.assertIn("'/api/universe/launch-desktop'", api)
 
+    def test_no_old_accountmaster_domain_user_facing(self):
+        # Gate: the old Pages domain must not survive on any user-facing
+        # surface (desktop, static UI, installers, scripts, docs, whats-new),
+        # in literal, escaped-regex, or URL-encoded form, any case.
+        needles = ["accountmaster" + ".pages.dev",
+                   "accountmaster" + r"\.pages\.dev",
+                   "accountmaster" + "%2epages%2edev"]
+        suffixes = {".py", ".html", ".js", ".json", ".md", ".ps1", ".sh",
+                    ".bat", ".txt", ".iss", ".yml", ".yaml", ".css",
+                    ".webmanifest", ".svg", ".toml", ".example", ""}
+        surfaces = ["app", "docs", "scripts", "installer", "packaging",
+                    "data", "qa", "tools", "assets", "tests"]
+        offenders = []
+        paths = []
+        for surface in surfaces:
+            paths += [q for q in (ROOT / surface).rglob("*") if q.is_file()]
+        paths += [q for q in ROOT.iterdir() if q.is_file()]
+        for path in paths:
+            if path.suffix.lower() not in suffixes:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore").lower()
+            if any(n in text for n in needles):
+                offenders.append(str(path.relative_to(ROOT)))
+        self.assertEqual(offenders, [])
+
 
 if __name__ == "__main__":
     unittest.main()
+

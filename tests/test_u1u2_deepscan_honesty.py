@@ -179,5 +179,5 @@ class DesktopDupCartoonVersionTests(unittest.TestCase):
         self.assertIn("_resolved_commit", launcher)
         self.assertEqual(MULTI.count("＋ Create Instance"), 1)
         self.assertIn("110px", MULTI)
-        self.assertNotIn('accountmaster.pages.dev/" target="_blank"', INDEX)
-        self.assertNotIn('accountmaster.pages.dev/" target="_blank"', MULTI)
+        self.assertNotIn('ant-legion-multiverse.pages.dev/" target="_blank"', INDEX)
+        self.assertNotIn('ant-legion-multiverse.pages.dev/" target="_blank"', MULTI)

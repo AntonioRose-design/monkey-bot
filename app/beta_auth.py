@@ -243,7 +243,7 @@ def _discord_json(url: str, data: dict | None = None, bearer: str | None = None)
 
 
 LOCAL_GUEST_ALLOWED_ORIGINS = frozenset({
-    "https://accountmaster.pages.dev",
+    "https://ant-legion-multiverse.pages.dev",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 })

@@ -49,7 +49,7 @@ class BetaAuthTests(unittest.TestCase):
         os.environ["MONKEY_BOT_BETA_ACCESS_KEY"] = "test-beta-key"
         for key in ("DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_REDIRECT_URI"):
             os.environ.pop(key, None)
-        os.environ["MONKEY_BOT_AUTH_ALLOWED_REDIRECTS"] = "https://accountmaster.pages.dev"
+        os.environ["MONKEY_BOT_AUTH_ALLOWED_REDIRECTS"] = "https://ant-legion-multiverse.pages.dev"
         self.context = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
         self.client = self.context.__enter__()
         # App startup may import real OAuth credentials from a developer .env.
@@ -67,7 +67,7 @@ class BetaAuthTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_trusted_accountmaster_origin_can_bootstrap_a_local_guest_session(self):
-        origin = {"Origin": "https://accountmaster.pages.dev"}
+        origin = {"Origin": "https://ant-legion-multiverse.pages.dev"}
         options = self.client.get("/api/auth/options", headers=origin)
         self.assertEqual(options.status_code, 200, options.text)
         self.assertTrue(options.json()["guest_mode_enabled"])
@@ -87,10 +87,10 @@ class BetaAuthTests(unittest.TestCase):
         self.assertEqual(guest.status_code, 403, guest.text)
 
     def test_operator_can_add_a_trusted_guest_origin_explicitly(self):
-        os.environ["MONKEY_BOT_GUEST_ALLOWED_ORIGINS"] = "https://preview.accountmaster.pages.dev"
+        os.environ["MONKEY_BOT_GUEST_ALLOWED_ORIGINS"] = "https://preview.ant-legion-multiverse.pages.dev"
         response = self.client.get(
             "/api/auth/options",
-            headers={"Origin": "https://preview.accountmaster.pages.dev"},
+            headers={"Origin": "https://preview.ant-legion-multiverse.pages.dev"},
         )
         self.assertTrue(response.json()["guest_mode_enabled"])
 
@@ -127,10 +127,10 @@ class BetaAuthTests(unittest.TestCase):
             self.assertIsNone(verify_session_token(token))
 
     def test_oauth_return_state_is_signed_and_rejects_tampering(self):
-        cookie = _oauth_state_cookie("random-state", "https://accountmaster.pages.dev/")
+        cookie = _oauth_state_cookie("random-state", "https://ant-legion-multiverse.pages.dev/")
         self.assertEqual(
             _verify_oauth_state_cookie(cookie, "random-state"),
-            "https://accountmaster.pages.dev/",
+            "https://ant-legion-multiverse.pages.dev/",
         )
         self.assertIsNone(_verify_oauth_state_cookie(cookie + "x", "random-state"))
         self.assertIsNone(_verify_oauth_state_cookie(cookie, "different-state"))
@@ -147,7 +147,7 @@ class BetaAuthTests(unittest.TestCase):
         self.assertEqual(urlparse(blocked.headers["location"]).path, "/")
         self.assertIn("auth_error=", blocked.headers["location"])
         allowed = self.client.get(
-            "/api/auth/discord/login?return_to=https%3A%2F%2Faccountmaster.pages.dev%2F",
+            "/api/auth/discord/login?return_to=https%3A%2F%2Fant-legion-multiverse.pages.dev%2F",
             follow_redirects=False,
         )
         self.assertEqual(allowed.status_code, 302)

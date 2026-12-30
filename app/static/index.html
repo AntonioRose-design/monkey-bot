@@ -648,8 +648,8 @@ html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{di
  <div class="universe-orbitnav">
   <a href="http://localhost:8000/" aria-current="page"><i class="orbit-dot"></i>1 · MonkeyBot</a>
   <a href="http://localhost:8000/?view=multiplayer"><i class="orbit-dot"></i>2 · Monkey MultiPlayer</a>
-  <a href="https://accountmaster.pages.dev/"><i class="orbit-dot"></i>3 · AccountMaster</a>
-  <a href="https://accountmaster.pages.dev/ant-meta/index.html"><i class="orbit-dot"></i>4 · Ant META</a>
+  <a href="https://ant-legion-multiverse.pages.dev/"><i class="orbit-dot"></i>3 · AccountMaster</a>
+  <a href="https://ant-legion-multiverse.pages.dev/ant-meta/index.html"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
  <div class="universe-status-pills"><span id="orbitConnection">MonkeyBot on this PC · checking…</span><span id="routineCountPill">50 runnable routines · checking engine…</span><span id="visionPill">Vision</span></div>
 </nav>
@@ -1284,8 +1284,8 @@ async function runQuickAction(action){
    const result=await api('/api/monkey-emulator/extract-local-apk',{method:'POST',body:JSON.stringify({install:true})});
    status.textContent=result.message||'Local Ant Legion APK extraction/install requested.';
    await refreshMonkeyEmulator();
-  }else if(action==='switch-accountmaster'){window.location.assign('https://accountmaster.pages.dev/')}
-  else if(action==='switch-ant-meta'){window.location.assign('https://accountmaster.pages.dev/ant-meta/index.html')}
+  }else if(action==='switch-accountmaster'){window.location.assign('https://ant-legion-multiverse.pages.dev/')}
+  else if(action==='switch-ant-meta'){window.location.assign('https://ant-legion-multiverse.pages.dev/ant-meta/index.html')}
   else if(action==='switch-monkeybot'){window.open('http://localhost:8000/','_blank','noopener,noreferrer')}
   else if(action==='switch-multiplayer'){window.open('http://localhost:8000/?view=multiplayer','_blank','noopener,noreferrer')}
   if(action.startsWith('switch-'))status.textContent='Opened the selected Universe destination.';

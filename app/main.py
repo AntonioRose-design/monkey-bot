@@ -646,7 +646,7 @@ async def require_api_token(request: Request, call_next):
 # before bearer-token validation. Origins are exact matches, never wildcards.
 DEFAULT_CORS_ORIGINS = (
     'https://pages.dev',
-    'https://accountmaster.pages.dev',
+    'https://ant-legion-multiverse.pages.dev',
     'http://localhost:5173',
 )
 
@@ -663,7 +663,7 @@ _desktop_mode = os.getenv('MONKEY_BOT_DESKTOP', '').strip() == '1'
 # Localhost and IPv4 loopback are distinct browser origins. Both are valid
 # local desktop hosts for authentication; hosted origins remain HTTPS-only.
 _local_cors_regex = r'https?://(?:localhost|127\.0\.0\.1)(?::\d+)?'
-_hosted_cors_regex = r'https://(?:(?:[a-z0-9-]+\.)?pages\.dev|(?:[a-z0-9-]+\.)+accountmaster\.pages\.dev|[a-z0-9-]+\.trycloudflare\.com)'
+_hosted_cors_regex = r'https://(?:(?:[a-z0-9-]+\.)?pages\.dev|(?:[a-z0-9-]+\.)+ant-legion-multiverse\.pages\.dev|[a-z0-9-]+\.trycloudflare\.com)'
 _allowed_cors_origin_regex = rf'^(?:{_local_cors_regex}|{_hosted_cors_regex})\Z'
 app.add_middleware(
     CORSMiddleware,
@@ -1186,7 +1186,7 @@ def health():
 def launch_universe_desktop(request: Request):
     """Launch the installed native Ant Legion Multiverse desktop app from the trusted web portal."""
     origin = request.headers.get('origin', '').strip().rstrip('/')
-    if not re.fullmatch(r'https://(?:[a-z0-9-]+\.)?accountmaster\.pages\.dev', origin, flags=re.IGNORECASE):
+    if not re.fullmatch(r'https://(?:[a-z0-9-]+\.)?ant-legion-multiverse\.pages\.dev', origin, flags=re.IGNORECASE):
         raise HTTPException(403, 'The Multiverse desktop launcher only accepts the trusted HTTPS Pages portal.')
     root = Path(__file__).resolve().parents[1]
     launcher = root / 'app' / 'universe_desktop_launcher.py'
