@@ -1,0 +1,2 @@
+# Screenshot evidence PNGs must stay byte-identical on Windows checkouts (Beard)
+*.png binary
