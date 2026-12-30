@@ -22,6 +22,26 @@
           "viewport": "mobile"
         }
       ]
+    },
+    {
+      "base_ref": "5c45ea43e6b285601d2bc4522c9bfd8da8b967cf",
+      "files": [
+        "app/static/logos-whatsnew.js"
+      ],
+      "overlap": "pass",
+      "page": "Ant Legion Multiverse master mark (bar-less nine-planet logo)",
+      "screenshots": [
+        {
+          "path": "qa/screenshots/multiverse-master-mark-desktop-1440.png",
+          "sha256": "a18d0323706bdeba75463c810a19e011b7abc304b8f733d0bb07895c9fafecc8",
+          "viewport": "desktop"
+        },
+        {
+          "path": "qa/screenshots/multiverse-master-mark-mobile-390.png",
+          "sha256": "39f2f6db139106054b5bb06d023678f2db257a3d91081b37f8c3229375155028",
+          "viewport": "mobile"
+        }
+      ]
     }
   ],
   "version": 1
