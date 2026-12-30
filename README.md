@@ -93,7 +93,7 @@ update mechanics live in
 - [Install & update](docs/INSTALL.md)
 - [Operator & developer reference](docs/OPERATOR_REFERENCE.md)
 - [Cross-repository upgrade status](docs/UNIVERSE_UPGRADE_STATUS.md)
-- [AccountMaster documentation hub](https://github.com/AntonioRose-design/AccountMaster/blob/main/docs/index.html)
+- [AccountMaster documentation hub](https://github.com/AntonioRose-design/Ant-Legion-Multiverse/blob/main/docs/index.html)
 
 Status labels describe code and tests that exist today. Per-nest VPN, public
 mobile relay and subscription entitlement services remain unconnected until

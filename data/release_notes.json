@@ -466,7 +466,7 @@
     },
     {
       "category": "FOUR-UNIVERSE ORBITAL PORTAL",
-      "description": "The installable Ant Legion Universe portal brings AccountMaster, Ant META, MonkeyBot Desktop and Monkey Emulator into one connected home. Shared navigation, Commander identity, What's New history, offline app-shell support and local execution-engine health make the four universes feel like one operating picture. Ghost Runtime, bounded CoW fleet controls, per-nest VPN safeguards, outbound relay and tiered recovery code have also landed; a public relay endpoint, host enrollment and real-host acceptance remain separate operator setup steps.",
+      "description": "The installable Ant Legion Multiverse portal brings AccountMaster, Ant META, MonkeyBot Desktop and Monkey Emulator into one connected home. Shared navigation, Commander identity, What's New history, offline app-shell support and local execution-engine health make the four universes feel like one operating picture. Ghost Runtime, bounded CoW fleet controls, per-nest VPN safeguards, outbound relay and tiered recovery code have also landed; a public relay endpoint, host enrollment and real-host acceptance remain separate operator setup steps.",
       "status": "shipped",
       "title": "Four-Universe Orbital Portal — One installable home for all four worlds"
     },

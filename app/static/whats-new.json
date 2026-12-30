@@ -112,7 +112,7 @@
   "monkeybot": [
     {
       "badge": "Improved",
-      "body": "The Ant Legion Universe is now the Ant Legion Multiverse: the new name shows on the MultiPlayer Open button, the master logo, the desktop app and its shortcuts, and the installers. The four universes inside it keep their names, and your existing shortcuts are replaced, not duplicated. Included in this build; it counts as proven only after it works on a real setup.",
+      "body": "Ant Legion Multiverse is the new name for the whole connected set: it shows on the MultiPlayer Open button, the master logo, the desktop app and its shortcuts, and the installers. The four universes inside it keep their names, and your existing shortcuts are replaced, not duplicated. Included in this build; it counts as proven only after it works on a real setup.",
       "curated": true,
       "date": "2026-12-30",
       "status": "merged-not-live-proven",
