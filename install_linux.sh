@@ -12,13 +12,13 @@ if ! command -v apt-get >/dev/null 2>&1; then
 fi
 if [[ "${EUID}" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
 
-echo "[Ant Legion Universe] Installing Linux system dependencies…"
+echo "[Ant Legion Multiverse] Installing Linux system dependencies…"
 "${SUDO[@]}" apt-get update
 "${SUDO[@]}" apt-get install -y adb psmisc python3 python3-venv python3-tk hicolor-icon-theme desktop-file-utils
 # Tesseract is optional (RapidOCR is primary): never fail the install
 # over it; the app detects the executable and degrades gracefully.
 "${SUDO[@]}" apt-get install -y tesseract-ocr || \
-  echo "[Ant Legion Universe] WARNING: tesseract-ocr not installed; Tesseract OCR paths will report unavailable (RapidOCR still works)." >&2
+  echo "[Ant Legion Multiverse] WARNING: tesseract-ocr not installed; Tesseract OCR paths will report unavailable (RapidOCR still works)." >&2
 
 python3 - <<'PY'
 import sys
@@ -27,10 +27,10 @@ if sys.version_info < (3, 11):
         f"MonkeyBot needs Python >= 3.11, found {sys.version.split()[0]}. "
         "Install a newer python3 (e.g. deadsnakes PPA on Ubuntu) and re-run."
     )
-print(f"[Ant Legion Universe] Python {sys.version.split()[0]} OK")
+print(f"[Ant Legion Multiverse] Python {sys.version.split()[0]} OK")
 PY
 
-echo "[Ant Legion Universe] Creating/updating the Python virtual environment…"
+echo "[Ant Legion Multiverse] Creating/updating the Python virtual environment…"
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip wheel
 # Pinned runtime dependencies only. The dev toolchain
@@ -50,7 +50,7 @@ python3 -m venv .venv
   -r requirements.txt -c requirements.lock -c constraints.txt \
   "pytesseract>=0.3.13,<1" "PyQt6-WebEngine>=6.7,<7"
 
-echo "[Ant Legion Universe] Generating the universe desktop icons…"
+echo "[Ant Legion Multiverse] Generating the universe desktop icons…"
 .venv/bin/python "$ROOT/scripts/generate_universe_icons.py"
 PYTHONPATH="$ROOT" .venv/bin/python -c "import app.main; print('MonkeyBot FastAPI import: OK')"
 
@@ -79,7 +79,8 @@ fi
 rm -f "$APP_DIR/monkey-emulator.desktop" \
   "$APP_DIR/Monkey Emulator.desktop" \
   "$DESKTOP_DIR/Monkey Emulator.desktop" \
-  "$DESKTOP_DIR/monkey-emulator.desktop"
+  "$DESKTOP_DIR/monkey-emulator.desktop" \
+  "$DESKTOP_DIR/Ant Legion Universe.desktop"
 
 write_desktop_entry() {
   local file="$1" name="$2" comment="$3" module="$4" icon="$5" extra_args="${6:-}"
@@ -109,7 +110,7 @@ DESKTOP
   fi
 }
 
-write_desktop_entry "ant-legion-universe.desktop" "Ant Legion Universe" "Four connected Ant Legion universes" \
+write_desktop_entry "ant-legion-universe.desktop" "Ant Legion Multiverse" "Four connected universes, one Legion" \
   "app.universe_desktop_launcher" "ant_legion_universe"
 write_desktop_entry "monkeybot-desktop.desktop" "MonkeyBot Desktop" "Local Ant Legion automation control center" \
   "app.linux_desktop_launcher" "monkeybot_desktop"
@@ -126,7 +127,7 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 echo
-echo "Ant Legion Universe desktop setup complete."
-echo "Desktop and Applications shortcuts regenerated: Ant Legion Universe, MonkeyBot Desktop and Monkey MultiPlayer. Legacy Monkey Emulator duplicates removed."
+echo "Ant Legion Multiverse desktop setup complete."
+echo "Desktop and Applications shortcuts regenerated: Ant Legion Multiverse, MonkeyBot Desktop and Monkey MultiPlayer. Legacy Monkey Emulator duplicates removed."
 echo "ADB: $(command -v adb || true)"
 echo "Tesseract: $(command -v tesseract || true)"

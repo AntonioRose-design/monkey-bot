@@ -17,7 +17,7 @@
   #define MyAppVersion "0.6.0"
 #endif
 #define MyAppName "MonkeyBot"
-#define MyAppPublisher "Ant Legion Universe"
+#define MyAppPublisher "Ant Legion Multiverse"
 #define MyAppURL "https://github.com/AntonioRose-design/monkey-bot"
 #define SourceRoot ".."
 
@@ -49,7 +49,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create Desktop shortcuts (via MonkeyBot setup)"; GroupDescription: "Shortcuts:"
-Name: "launchafter"; Description: "Launch Ant Legion Universe when setup finishes"; GroupDescription: "Finish:"
+Name: "launchafter"; Description: "Launch Ant Legion Multiverse when setup finishes"; GroupDescription: "Finish:"
 
 [Files]
 Source: "{#SourceRoot}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; \
@@ -63,7 +63,7 @@ Filename: "powershell.exe"; \
   WorkingDir: "{app}"; StatusMsg: "Setting up MonkeyBot (Python environment and shortcuts)..."; \
   Flags: waituntilterminated
 Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m app.universe_desktop_launcher"; \
-  WorkingDir: "{app}"; Description: "Launch Ant Legion Universe"; \
+  WorkingDir: "{app}"; Description: "Launch Ant Legion Multiverse"; \
   Flags: nowait postinstall skipifsilent; Tasks: launchafter
 
 [UninstallDelete]

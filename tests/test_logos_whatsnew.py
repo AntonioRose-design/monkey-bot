@@ -96,9 +96,10 @@ console.log(JSON.stringify(out));
 
     def test_universes_never_mixed(self) -> None:
         # Cap-14 rotation dropped the oldest MonkeyBot entry
-        # ("Self-Healing is now automatic"); pin a surviving title.
-        self.assertIn("Membership pricing: Basic $10", self.out["monkeybotHtml"])
-        self.assertNotIn("Membership pricing: Basic $10", self.out["emulatorHtml"])
+        # (membership pricing, 2026-12-30 Multiverse rename entry);
+        # pin a surviving title.
+        self.assertIn("Ant Legion Multiverse: the new name", self.out["monkeybotHtml"])
+        self.assertNotIn("Ant Legion Multiverse: the new name", self.out["emulatorHtml"])
         self.assertIn("MultiPlayer actually connects", self.out["emulatorHtml"])
         self.assertNotIn("MultiPlayer actually connects", self.out["monkeybotHtml"])
 

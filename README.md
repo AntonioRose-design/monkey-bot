@@ -1,7 +1,7 @@
 # MonkeyBot
 
 **One game deep: a local Ant Legion control deck that runs on your own PC.**
-MonkeyBot is one of the four Ant Legion Universes, alongside AccountMaster,
+MonkeyBot is one of the four universes in the Ant Legion Multiverse, alongside AccountMaster,
 Ant META, and MultiPlayer. It drives your local emulator over ADB, reads the
 screen before it taps, and blocks diamond-spend prompts instead of guessing.
 
@@ -93,7 +93,7 @@ update mechanics live in
 - [Install & update](docs/INSTALL.md)
 - [Operator & developer reference](docs/OPERATOR_REFERENCE.md)
 - [Cross-repository upgrade status](docs/UNIVERSE_UPGRADE_STATUS.md)
-- [AccountMaster documentation hub](https://github.com/AntonioRose-design/AccountMaster/blob/main/docs/index.html)
+- [AccountMaster documentation hub](https://github.com/AntonioRose-design/Ant-Legion-Multiverse/blob/main/docs/index.html)
 
 Status labels describe code and tests that exist today. Per-nest VPN, public
 mobile relay and subscription entitlement services remain unconnected until

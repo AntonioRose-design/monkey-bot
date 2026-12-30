@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class UniverseDesktopLauncherTests(unittest.TestCase):
     def test_launcher_targets_the_accountmaster_universe_portal_and_local_bridge(self):
-        self.assertEqual(TITLE, "Ant Legion Universe")
+        self.assertEqual(TITLE, "Ant Legion Multiverse")
         self.assertEqual(HOST, "127.0.0.1")
         self.assertEqual(PORT, 8000)
         self.assertEqual(HEALTH_URL, "http://127.0.0.1:8000/api/health")
@@ -19,13 +19,13 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
 
     def test_splash_contains_all_requested_branding_and_live_startup_steps(self):
         for phrase in (
-            "ANT LEGION UNIVERSE",
+            "ANT LEGION MULTIVERSE",
             "ALL UNIVERSES • ONE LEGION",
             "CO-FOUNDERS BEARD / MONKEY PRESENT",
             "CO-FOUNDERS BEARD / MONKEY PRESENT",
             "Initializing Local Execution Engine...",
-            "Connecting Universe Bridge (localhost:8000)...",
-            "Loading Ant Legion Universe...",
+            "Connecting Multiverse Bridge (localhost:8000)...",
+            "Loading Ant Legion Multiverse...",
             "window.setProgress",
             "0%",
         ):
@@ -88,7 +88,9 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         windows = (ROOT / "install_windows.ps1").read_text(encoding="utf-8")
         self.assertIn("ant-legion-universe.desktop", linux)
         self.assertIn("ant-legion-universe.desktop", linux)
-        self.assertIn("@{ Name = 'Ant Legion Universe'", windows)
+        self.assertIn("@{ Name = 'Ant Legion Multiverse'", windows)
+        # Clean-replace: pre-rename shortcut is removed, not duplicated.
+        self.assertIn("'Ant Legion Universe.lnk'", windows)
         self.assertIn("$app.Name + '.lnk'", windows)
         self.assertIn("$shortcut.IconLocation", windows)
         self.assertIn("app.universe_desktop_launcher", linux + windows)

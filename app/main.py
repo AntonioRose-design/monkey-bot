@@ -1174,14 +1174,14 @@ def health():
 
 @app.post('/api/universe/launch-desktop')
 def launch_universe_desktop(request: Request):
-    """Launch the installed native Ant Legion Universe desktop app from the trusted web portal."""
+    """Launch the installed native Ant Legion Multiverse desktop app from the trusted web portal."""
     origin = request.headers.get('origin', '').strip().rstrip('/')
     if not re.fullmatch(r'https://(?:[a-z0-9-]+\.)?accountmaster\.pages\.dev', origin, flags=re.IGNORECASE):
-        raise HTTPException(403, 'The Universe desktop launcher only accepts the trusted HTTPS Pages portal.')
+        raise HTTPException(403, 'The Multiverse desktop launcher only accepts the trusted HTTPS Pages portal.')
     root = Path(__file__).resolve().parents[1]
     launcher = root / 'app' / 'universe_desktop_launcher.py'
     if not launcher.is_file():
-        raise HTTPException(503, 'Ant Legion Universe Desktop is not installed. Run the platform installer first.')
+        raise HTTPException(503, 'Ant Legion Multiverse Desktop is not installed. Run the platform installer first.')
     command = [sys.executable, '-m', 'app.universe_desktop_launcher']
     options = {
         'cwd': str(root),
@@ -1195,9 +1195,9 @@ def launch_universe_desktop(request: Request):
     try:
         process = subprocess.Popen(command, **options)
     except OSError as exc:
-        logging.getLogger(__name__).exception('Could not start Ant Legion Universe Desktop.')
+        logging.getLogger(__name__).exception('Could not start Ant Legion Multiverse Desktop.')
         raise HTTPException(503, f'Could not start the native desktop application: {str(exc)[:160]}') from exc
-    return {'status': 'launched', 'application': 'Ant Legion Universe', 'pid': process.pid}
+    return {'status': 'launched', 'application': 'Ant Legion Multiverse', 'pid': process.pid}
 
 
 RELEASE_NOTES_PATH = Path(__file__).resolve().parents[1] / "data" / "release_notes.json"

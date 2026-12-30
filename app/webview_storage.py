@@ -2,7 +2,7 @@
 
 pywebview defaults to ``private_mode=True``: cookies and localStorage are
 discarded when the window closes. That silently broke AccountMaster
-"Remember me" in the Ant Legion Universe desktop app — the Supabase session
+"Remember me" in the Ant Legion Multiverse desktop app — the Supabase session
 token lives in localStorage, so every launch started signed out no matter
 what the checkbox said. Every native shell must therefore start pywebview
 with ``private_mode=False`` and an explicit, stable ``storage_path`` (and

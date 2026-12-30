@@ -401,11 +401,11 @@ No uninstall, `pm clear`, or factory reset is issued, preserving game login
 data stored in the guest. A cross-process lock serializes shared-image updates.
 
 
-## Ant Legion Universe documentation
+## Ant Legion Multiverse documentation
 
 - [MonkeyBot documentation hub](index.html)
 - [Cross-repository upgrade status](UNIVERSE_UPGRADE_STATUS.md)
-- [AccountMaster documentation hub](https://github.com/AntonioRose-design/AccountMaster/blob/main/docs/index.html)
+- [AccountMaster documentation hub](https://github.com/AntonioRose-design/Ant-Legion-Multiverse/blob/main/docs/index.html)
 - [Monkey Emulator runtime status](https://github.com/monkey1923/monkey-emulator/blob/main/docs/UNIVERSE_UPGRADE_STATUS.md)
 
 Status labels describe code and tests that exist today. Per-nest VPN, public mobile relay and subscription entitlement services remain unconnected until their infrastructure and security gates are implemented.
@@ -414,7 +414,7 @@ Status labels describe code and tests that exist today. Per-nest VPN, public mob
 
 - [VPN, Remote Fleet relay, tiered recovery and Ghost runtime deployment boundaries](STANDARD_REMOTE_INFRASTRUCTURE.md)
 - [Monkey Emulator Ghost/QMP and fleet governor review](https://github.com/monkey1923/monkey-emulator/pull/25)
-- [AccountMaster Remote Fleet PWA review](https://github.com/AntonioRose-design/AccountMaster/pull/145)
+- [AccountMaster Remote Fleet PWA review](https://github.com/AntonioRose-design/Ant-Legion-Multiverse/pull/145)
 
 ## Known duplicate generations (inventory only — nothing deleted)
 

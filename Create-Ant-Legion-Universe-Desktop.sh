@@ -22,7 +22,7 @@ cat > "$HOME/.local/share/applications/ant-legion-universe.desktop" <<EOF
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Ant Legion Universe
+Name=Ant Legion Multiverse
 Comment=All Universes • One Legion
 Exec="$PYTHON" -m app.universe_desktop_launcher
 Path=$ROOT
@@ -36,8 +36,9 @@ if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$HOME/.local/share/applications/ant-legion-universe.desktop"
 fi
 if [[ -d "$DESKTOP_DIR" ]]; then
-  cp "$HOME/.local/share/applications/ant-legion-universe.desktop" "$DESKTOP_DIR/Ant Legion Universe.desktop"
-  chmod +x "$DESKTOP_DIR/Ant Legion Universe.desktop"
-  if command -v gio >/dev/null 2>&1; then gio set "$DESKTOP_DIR/Ant Legion Universe.desktop" metadata::trusted true 2>/dev/null || true; fi
+  rm -f "$DESKTOP_DIR/Ant Legion Universe.desktop"
+  cp "$HOME/.local/share/applications/ant-legion-universe.desktop" "$DESKTOP_DIR/Ant Legion Multiverse.desktop"
+  chmod +x "$DESKTOP_DIR/Ant Legion Multiverse.desktop"
+  if command -v gio >/dev/null 2>&1; then gio set "$DESKTOP_DIR/Ant Legion Multiverse.desktop" metadata::trusted true 2>/dev/null || true; fi
 fi
-echo "Installed Ant Legion Universe in Applications and Desktop."
+echo "Installed Ant Legion Multiverse in Applications and Desktop."

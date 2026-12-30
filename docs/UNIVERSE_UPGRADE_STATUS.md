@@ -1,4 +1,4 @@
-# Ant Legion Universe — Upgrade Status & Delivery Boundaries
+# Ant Legion Multiverse — Upgrade Status & Delivery Boundaries
 
 This page is the implementation ledger for the cross-repository enterprise
 upgrade. A feature is marked **available** only when code and automated tests
@@ -62,4 +62,4 @@ not create unlimited physical resources.
 
 - [MonkeyBot](https://github.com/AntonioRose-design/monkey-bot)
 - [Monkey Emulator](https://github.com/monkey1923/monkey-emulator)
-- [AccountMaster / Ant Legion Universe](https://github.com/AntonioRose-design/AccountMaster)
+- [AccountMaster / Ant Legion Multiverse](https://github.com/AntonioRose-design/Ant-Legion-Multiverse)

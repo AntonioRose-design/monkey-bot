@@ -3,7 +3,7 @@ param(
     [string]$PythonwPath
 )
 
-# Repairs ALL THREE Ant Legion desktop shortcuts (Ant Legion Universe,
+# Repairs ALL THREE Ant Legion desktop shortcuts (Ant Legion Multiverse,
 # MonkeyBot Desktop, Monkey MultiPlayer) so they launch THIS checkout's
 # venv and show the approved realistic icons.
 #
@@ -34,7 +34,7 @@ if ([string]::IsNullOrWhiteSpace($PythonwPath) -or -not (Test-Path -LiteralPath 
 }
 
 $apps = @(
-    @{ Name = 'Ant Legion Universe'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Universe - all four Universes, one Legion' },
+    @{ Name = 'Ant Legion Multiverse'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Multiverse - all four Universes, one Legion' },
     @{ Name = 'MonkeyBot Desktop';   Args = '-m app.desktop_launcher';          Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico');   Description = 'MonkeyBot Desktop - local LDPlayer and Ant Legion control deck' },
     @{ Name = 'Monkey MultiPlayer';  Args = '-m app.multiplayer_launcher --icon monkey_multiplayer'; Icon = (Join-Path $iconRoot 'monkey_multiplayer.ico'); Description = 'Monkey MultiPlayer - Ant Legion Android instance manager' }
 )
@@ -52,15 +52,33 @@ $programs = [Environment]::GetFolderPath('Programs')
 # Desktop + Start Menu copies are (re)created; every other location is
 # repaired only when a shortcut already exists there (never invent a
 # taskbar pin or a Public Desktop shortcut the user did not ask for).
-$createFolders = @($desktop, (Join-Path $programs 'Ant Legion Universe')) | Select-Object -Unique
+$createFolders = @($desktop, (Join-Path $programs 'Ant Legion Multiverse')) | Select-Object -Unique
 $repairFolders = @(
     $programs,
     "$env:PUBLIC\Desktop",
     "$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
-    "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Universe",
+    "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Multiverse",
     "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
 ) | Select-Object -Unique
 
+# Clean-replace the pre-rename shortcut/folder so old and new never coexist.
+$legacyFolder = Join-Path $programs 'Ant Legion Universe'
+foreach ($legacyPath in @(
+    (Join-Path $desktop 'Ant Legion Universe.lnk'),
+    (Join-Path $programs 'Ant Legion Universe.lnk'),
+    (Join-Path $legacyFolder 'Ant Legion Universe.lnk'),
+    (Join-Path $legacyFolder 'MonkeyBot Desktop.lnk'),
+    (Join-Path $legacyFolder 'Monkey MultiPlayer.lnk'),
+    "$env:PUBLIC\Desktop\Ant Legion Universe.lnk",
+    "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Universe.lnk",
+    "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Universe\Ant Legion Universe.lnk",
+    "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Ant Legion Universe.lnk"
+)) {
+    if (Test-Path -LiteralPath $legacyPath) { Remove-Item -LiteralPath $legacyPath -Force }
+}
+if ((Test-Path -LiteralPath $legacyFolder) -and -not (Get-ChildItem -LiteralPath $legacyFolder -Force)) {
+    Remove-Item -LiteralPath $legacyFolder -Force
+}
 $shell = New-Object -ComObject WScript.Shell
 $failures = @()
 foreach ($app in $apps) {
@@ -112,5 +130,5 @@ $ie4uinit = Join-Path $env:WINDIR 'System32\ie4uinit.exe'
 if (Test-Path $ie4uinit) {
     Start-Process -FilePath $ie4uinit -ArgumentList '-show' -WindowStyle Hidden -Wait
 }
-Write-Host 'Desktop icons repaired: Ant Legion Universe, MonkeyBot Desktop, Monkey MultiPlayer.'
+Write-Host 'Desktop icons repaired: Ant Legion Multiverse, MonkeyBot Desktop, Monkey MultiPlayer.'
 Write-Host 'If an icon still looks old, right-click the Desktop and choose Refresh, or sign out and back in once.'

@@ -123,7 +123,7 @@ class UniverseIconAssetTests(unittest.TestCase):
 
     def test_shortcut_repair_covers_all_three_apps_and_busts_icon_cache(self):
         script = (ROOT / "scripts" / "create_desktop_shortcut.ps1").read_text(encoding="utf-8")
-        for name in ("Ant Legion Universe", "MonkeyBot Desktop", "Monkey MultiPlayer"):
+        for name in ("Ant Legion Multiverse", "MonkeyBot Desktop", "Monkey MultiPlayer"):
             self.assertIn(name, script)
         for icon in ("ant_legion_universe.ico", "monkeybot_desktop.ico", "monkey_multiplayer.ico"):
             self.assertIn(icon, script)

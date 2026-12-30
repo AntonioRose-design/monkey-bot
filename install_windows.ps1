@@ -100,7 +100,7 @@ foreach ($iconName in @('ant_legion_universe', 'monkeybot_desktop', 'monkey_mult
     }
 }
 $apps = @(
-    @{ Name = 'Ant Legion Universe'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Universe — all four Universes, one Legion' },
+    @{ Name = 'Ant Legion Multiverse'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Multiverse — all four Universes, one Legion' },
     @{ Name = 'MonkeyBot Desktop'; Args = '-m app.desktop_launcher'; Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico'); Description = 'MonkeyBot Desktop — local automation and Vision Intelligence 6.0' },
     @{ Name = 'Monkey MultiPlayer'; Args = '-m app.multiplayer_launcher --icon monkey_multiplayer'; Icon = (Join-Path $iconRoot 'monkey_multiplayer.ico'); Description = 'Monkey MultiPlayer — Ant Legion Android instance manager' }
 )
@@ -109,12 +109,17 @@ foreach ($app in $apps) {
 }
 $desktop = [Environment]::GetFolderPath('Desktop')
 $programs = [Environment]::GetFolderPath('Programs')
-$startFolder = Join-Path $programs 'Ant Legion Universe'
+$startFolder = Join-Path $programs 'Ant Legion Multiverse'
 New-Item -ItemType Directory -Force -Path $desktop,$startFolder | Out-Null
 # Remove the retired duplicate launcher from previous installs before creating the three supported shortcuts.
+$legacyFolder = Join-Path $programs 'Ant Legion Universe'
 $legacyShortcuts = @(
     (Join-Path $desktop 'Monkey Emulator.lnk'),
-    (Join-Path $startFolder 'Monkey Emulator.lnk')
+    (Join-Path $startFolder 'Monkey Emulator.lnk'),
+    (Join-Path $desktop 'Ant Legion Universe.lnk'),
+    (Join-Path $legacyFolder 'Ant Legion Universe.lnk'),
+    (Join-Path $legacyFolder 'MonkeyBot Desktop.lnk'),
+    (Join-Path $legacyFolder 'Monkey MultiPlayer.lnk')
 )
 foreach ($legacyPath in $legacyShortcuts) {
     if (Test-Path -LiteralPath $legacyPath) {

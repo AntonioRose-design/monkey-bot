@@ -1,6 +1,6 @@
 # Contributing to MonkeyBot
 
-MonkeyBot is one of the four Ant Legion Universes and is deliberately
+MonkeyBot is one of the four universes in the Ant Legion Multiverse and is deliberately
 **one game deep**: Ant Legion swarm play, done better/smarter/faster.
 Changes that widen scope to other games will be declined; changes that make
 Ant Legion routines more reliable, faster, or safer are welcome.

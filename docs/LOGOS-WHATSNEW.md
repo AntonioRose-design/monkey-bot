@@ -2,7 +2,7 @@
 
 Approved by Antonio on 2026-12-24. Each universe keeps its own look:
 MonkeyBot is Solar Banana Gold on Deep Obsidian; Monkey Emulator is
-violet/cyan. The Ant Legion Universe master mark sits in the universe
+violet/cyan. The Ant Legion Multiverse master mark sits in the universe
 orbit bar. No legacy branding, no internal version stamps in the UI.
 
 ## What ships in code (no binary push needed)
@@ -39,7 +39,7 @@ not layered underneath — embedded approved art is the only source,
 and missing art fails closed instead of drawing a substitute.
 
 Regeneration happens on every launch of any of the three apps
-(Ant Legion Universe, MonkeyBot Desktop, Monkey MultiPlayer) and in
+(Ant Legion Multiverse, MonkeyBot Desktop, Monkey MultiPlayer) and in
 `install_windows.ps1` / `scripts\build_installer.ps1`. It writes
 multi-size `.ico` files (16/24/32/48/64/128/256) under both the
 underscore names (`ant_legion_universe.ico`, `monkeybot_desktop.ico`,
@@ -50,7 +50,7 @@ aliases the standalone desktop-icons package uses
 
 After regenerating, `scripts/create_desktop_shortcut.ps1` repairs
 all three shortcuts on the Desktop and in the Start Menu
-`Ant Legion Universe` folder, repoints existing copies in the other
+`Ant Legion Multiverse` folder, repoints existing copies in the other
 Start Menu / Public Desktop / taskbar-pin locations, verifies each
 save by reading `IconLocation` back, then busts the Explorer icon
 cache (`SHChangeNotify` + `ie4uinit.exe -show`).

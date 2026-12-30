@@ -1,4 +1,4 @@
-"""Shared build identity for every Ant Legion Universe surface.
+"""Shared build identity for every Ant Legion Multiverse surface.
 
 One schema, every platform (Beard standing rule, 2026-12-25): desktop
 Windows, Linux, iPhone/Android PWA and web all report the same fields so
