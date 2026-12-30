@@ -21,17 +21,35 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(response.headers.get('cache-control'), 'no-store')
 
 
+    # Background loops started by app startup hold the SQLite file open from
+    # worker threads; on Windows that blocks TemporaryDirectory cleanup
+    # (WinError 32). Disable them for this class -- the established pattern
+    # in the other TestClient suites -- and restore the prior environment
+    # deterministically after the client (and its shutdown handlers) exit.
+    _ENV_KEYS = (
+        'MONKEY_BOT_DB', 'MONKEY_BOT_API_TOKEN',
+        'MONKEY_BOT_AUTOMATION_SCHEDULER', 'ANT_LEGION_UPDATE_MONITOR',
+        'MONKEY_BOT_SELF_HEAL_AUTO',
+    )
+
     def setUp(self):
+        self._saved_env = {key: os.environ.get(key) for key in self._ENV_KEYS}
         self.temp = tempfile.TemporaryDirectory()
         os.environ['MONKEY_BOT_DB'] = str(Path(self.temp.name) / 'test.sqlite3')
         os.environ['MONKEY_BOT_API_TOKEN'] = 'test-only-token'
+        os.environ['MONKEY_BOT_AUTOMATION_SCHEDULER'] = '0'
+        os.environ['ANT_LEGION_UPDATE_MONITOR'] = '0'
+        os.environ['MONKEY_BOT_SELF_HEAL_AUTO'] = '0'
         self.context = TestClient(app, headers={'Authorization': 'Bearer test-only-token'})
         self.client = self.context.__enter__()
 
     def tearDown(self):
         self.context.__exit__(None, None, None)
-        os.environ.pop('MONKEY_BOT_DB', None)
-        os.environ.pop('MONKEY_BOT_API_TOKEN', None)
+        for key, value in self._saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         self.temp.cleanup()
 
     def test_ai_diagnostic_bundle_returns_bounded_execution_context(self):

@@ -350,8 +350,17 @@ async def scheduler_loop():
     try:interval=max(5,min(300,int(os.getenv("MONKEY_BOT_SCHEDULER_INTERVAL_SECONDS","15"))))
     except ValueError:interval=15
     while True:
-        try:await asyncio.to_thread(enqueue_due_tasks)
-        except asyncio.CancelledError:raise
+        # Shield the worker thread: cancelling this task (app shutdown) must
+        # not abandon an in-flight cycle still holding the SQLite file open.
+        # On Windows that orphaned handle blocks temp-directory cleanup and
+        # file rotation with WinError 32. Wait for the cycle to finish --
+        # closing its DB connection -- before propagating cancellation.
+        cycle=asyncio.ensure_future(asyncio.to_thread(enqueue_due_tasks))
+        try:await asyncio.shield(cycle)
+        except asyncio.CancelledError:
+            try:await cycle
+            except Exception:log.exception("Routine scheduler cycle failed during shutdown")
+            raise
         except Exception as exc:
             log.exception("Routine scheduler cycle failed")
             try:
