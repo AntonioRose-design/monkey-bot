@@ -285,7 +285,12 @@ def owner_state() -> str:
         return "not_requested"
     identity = os.environ.get("MONKEYBOT_OWNER_IDENTITY", "").strip().casefold()
     allowlist = {e.strip().casefold() for e in os.environ.get("MONKEYBOT_OWNER_ALLOWLIST", "").replace(";", ",").split(",") if e.strip()}
-    return "verified" if identity and identity in allowlist else "unverified"
+    # Wildcards never verify: "*" in either field is a config mistake,
+    # not an identity. Operator-config gate only; production identity
+    # provisioning is an owner decision, not this module.
+    if not identity or identity == "*" or "*" in allowlist:
+        return "unverified"
+    return "verified" if identity in allowlist else "unverified"
 
 
 def owner_mode_enabled() -> bool:

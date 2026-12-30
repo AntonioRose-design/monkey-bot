@@ -72,6 +72,17 @@ class OwnerElevationTests(unittest.TestCase):
                 require_routine_entitlement("deep_tally_scan", empty_db())
             require_routine_entitlement("shield", empty_db())  # safety floor
 
+    def test_wildcard_identity_or_allowlist_never_elevates(self):
+        for identity, allowlist in (("*", "*"), ("owner", "*"), ("*", "owner")):
+            with self.subTest(identity=identity, allowlist=allowlist):
+                with patch.dict(os.environ, env(
+                        MONKEYBOT_OWNER_MODE="1",
+                        MONKEYBOT_OWNER_IDENTITY=identity,
+                        MONKEYBOT_OWNER_ALLOWLIST=allowlist), clear=True):
+                    result = effective_membership(empty_db())
+                self.assertFalse(result["owner_mode"])
+                self.assertEqual(result["owner_state"], "unverified")
+
     def test_identity_not_on_allowlist_does_not_elevate(self):
         with patch.dict(os.environ, env(
                 MONKEYBOT_OWNER_MODE="1",
