@@ -1,1 +1,27 @@
-{"_format":"Any diff touching a UI file (verification-gate.json ui_globs) must add a FRESH entry here or the verification gate blocks merge. Entry: {page, files: [touched UI paths it covers], base_ref: full SHA of the diff base, overlap: 'pass' after a desktop+mobile overlap audit, screenshots: [{viewport: 'desktop', path: 'qa/screenshots/<name>.png', sha256: '<sha256 of the committed image>'}, {viewport: 'mobile', path: ..., sha256: ...}]}. Evidence is author-committed, not CI-rendered; the gate verifies freshness, coverage, verdict and image hashes.","entries":[],"version":1}
+{
+  "_format": "Any diff touching a UI file (verification-gate.json ui_globs) must add a FRESH entry here or the verification gate blocks merge. Entry: {page, files: [touched UI paths it covers], base_ref: full SHA of the diff base, overlap: 'pass' after a desktop+mobile overlap audit, screenshots: [{viewport: 'desktop', path: 'qa/screenshots/<name>.png', sha256: '<sha256 of the committed image>'}, {viewport: 'mobile', path: ..., sha256: ...}]}. Evidence is author-committed, not CI-rendered; the gate verifies freshness, coverage, verdict and image hashes.",
+  "entries": [
+    {
+      "base_ref": "b5a155aa9a9018fd3bb6b062655ba1e8dd1822f6",
+      "files": [
+        "app/static/index.html",
+        "app/static/t-hero.css"
+      ],
+      "overlap": "pass",
+      "page": "MonkeyBot front door top bar (build chip, membership badge, Activate)",
+      "screenshots": [
+        {
+          "path": "qa/screenshots/front-door-desktop-1440.png",
+          "sha256": "d2ee0e20de6c3d8fe956c7a316fb3d140837da586ad61c6965ba3f81fc01a8bf",
+          "viewport": "desktop"
+        },
+        {
+          "path": "qa/screenshots/front-door-mobile-390.png",
+          "sha256": "41c881d6af866120dc382482ba3a49cdc2cd6018315f727df95510c5d0dfe605",
+          "viewport": "mobile"
+        }
+      ]
+    }
+  ],
+  "version": 1
+}

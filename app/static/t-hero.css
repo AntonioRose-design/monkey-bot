@@ -75,10 +75,11 @@ html.universe-monkeybot .universe-orbitbar{flex-wrap:nowrap;overflow-x:auto;scro
 html.universe-monkeybot .universe-orbitnav,html.universe-monkeybot .universe-status-pills{flex-wrap:nowrap;white-space:nowrap}
 @media(max-width:768px){
  html.universe-monkeybot .topbar{padding:8px 12px;gap:6px}
- html.universe-monkeybot .top-actions{gap:6px}
- html.universe-monkeybot #buildStatus,html.universe-monkeybot #membershipBadge,
- html.universe-monkeybot #activateMembershipButton,html.universe-monkeybot #createLinuxShortcut,
- html.universe-monkeybot #buildHash{display:none}
+ html.universe-monkeybot .top-actions{gap:6px;flex-wrap:wrap;overflow:visible;max-width:100%}
+ /* Build chip, membership badge and Activate stay visible on mobile:
+    same-build parity and license activation must show on every platform.
+    Only the update-status tag and the Linux-desktop shortcut hide. */
+ html.universe-monkeybot #buildStatus,html.universe-monkeybot #createLinuxShortcut{display:none}
  html.universe-monkeybot .brand p{display:none}
  html.universe-monkeybot .tp-donut{width:118px;height:118px}
 }
@@ -112,8 +113,5 @@ html.universe-monkeybot .tp-donut-center{position:absolute;inset:0;display:grid;
 }
 @media(max-width:768px){
  html.universe-monkeybot .brand h1{white-space:nowrap}
- html.universe-monkeybot #activateMembershipButton,html.universe-monkeybot #createLinuxShortcut,html.universe-monkeybot #membershipBadge,html.universe-monkeybot #buildStatus{display:none!important}
- html.universe-monkeybot .top-actions{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;max-width:100%}
  html.universe-monkeybot .top-actions button{flex:0 0 auto}
 }
-@media(max-width:768px){html.universe-monkeybot .top-actions{flex-wrap:wrap;overflow:visible}}

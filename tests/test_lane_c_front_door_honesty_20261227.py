@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+T_HERO = (ROOT / "app/static/t-hero.css").read_text(encoding="utf-8")
 
 
 def simple_mode_hidden_selectors(html):
@@ -66,6 +67,22 @@ class FrontDoorHonestyTests(unittest.TestCase):
         for token in ('id="monkeyEmulatorDrawer"', 'id="launchMonkeyEmu"',
                       'id="checkAntLegionUpdate"', 'id="simpleModePanel"'):
             self.assertIn(token, INDEX)
+
+    def test_chip_badge_activate_never_hidden_by_css(self):
+        # Lane B 2026-12-30: t-hero.css mobile blocks + the <=1500px
+        # inline rule hid #buildHash/#membershipBadge/
+        # #activateMembershipButton, so same-build parity and license
+        # activation vanished on phones (and the badge at desktop
+        # widths too). No shipped rule may display:none them.
+        for css in (INDEX, T_HERO):
+            for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+                if "display:none" not in body.replace(" ", ""):
+                    continue
+                for token in ("#buildHash", "#membershipBadge",
+                              "#activateMembershipButton"):
+                    self.assertNotIn(
+                        token, selectors,
+                        f"{token} hidden by rule: {selectors.strip()[:120]}")
 
 
 if __name__ == "__main__":
