@@ -109,7 +109,7 @@ foreach ($app in $apps) {
 }
 $desktop = [Environment]::GetFolderPath('Desktop')
 $programs = [Environment]::GetFolderPath('Programs')
-$startFolder = Join-Path $programs 'Ant Legion Multiverse'
+$startFolder = $programs
 New-Item -ItemType Directory -Force -Path $desktop,$startFolder | Out-Null
 # Remove the retired duplicate launcher from previous installs before creating the three supported shortcuts.
 $legacyFolder = Join-Path $programs 'Ant Legion Universe'
@@ -125,6 +125,12 @@ foreach ($legacyPath in $legacyShortcuts) {
     if (Test-Path -LiteralPath $legacyPath) {
         Remove-Item -LiteralPath $legacyPath -Force
     }
+}
+foreach ($oldFolder in @($legacyFolder, (Join-Path $programs 'Ant Legion Multiverse'), "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Universe", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Multiverse")) {
+    if (Test-Path -LiteralPath $oldFolder) { Remove-Item -LiteralPath $oldFolder -Recurse -Force }
+}
+foreach ($duplicate in @("$env:PUBLIC\Desktop\Ant Legion Universe.lnk", "$env:PUBLIC\Desktop\Ant Legion Multiverse.lnk", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Universe.lnk", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Multiverse.lnk")) {
+    if (Test-Path -LiteralPath $duplicate) { Remove-Item -LiteralPath $duplicate -Force }
 }
 $shell = New-Object -ComObject WScript.Shell
 

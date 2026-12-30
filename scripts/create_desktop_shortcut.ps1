@@ -52,14 +52,15 @@ $programs = [Environment]::GetFolderPath('Programs')
 # Desktop + Start Menu copies are (re)created; every other location is
 # repaired only when a shortcut already exists there (never invent a
 # taskbar pin or a Public Desktop shortcut the user did not ask for).
-$createFolders = @($desktop, (Join-Path $programs 'Ant Legion Multiverse')) | Select-Object -Unique
-$repairFolders = @(
-    $programs,
+$createFolders = @($desktop, $programs) | Select-Object -Unique
+$taskbarFolder = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+$duplicateFolders = @(
+    (Join-Path $programs 'Ant Legion Multiverse'),
     "$env:PUBLIC\Desktop",
     "$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
-    "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Multiverse",
-    "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+    "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Multiverse"
 ) | Select-Object -Unique
+$oldTaskbarPin = Test-Path -LiteralPath (Join-Path $taskbarFolder 'Ant Legion Universe.lnk')
 
 # Clean-replace the pre-rename shortcut/folder so old and new never coexist.
 $legacyFolder = Join-Path $programs 'Ant Legion Universe'
@@ -76,8 +77,8 @@ foreach ($legacyPath in @(
 )) {
     if (Test-Path -LiteralPath $legacyPath) { Remove-Item -LiteralPath $legacyPath -Force }
 }
-if ((Test-Path -LiteralPath $legacyFolder) -and -not (Get-ChildItem -LiteralPath $legacyFolder -Force)) {
-    Remove-Item -LiteralPath $legacyFolder -Force
+foreach ($oldFolder in @($legacyFolder, "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Universe")) {
+    if (Test-Path -LiteralPath $oldFolder) { Remove-Item -LiteralPath $oldFolder -Recurse -Force }
 }
 # Clean-replace pre-rename icon files.
 foreach ($staleIcon in @('ant_legion_universe.ico','ant_legion_universe.png','ant-legion-universe.ico','ant-legion-universe.png')) {
@@ -93,9 +94,13 @@ foreach ($app in $apps) {
         New-Item -ItemType Directory -Force -Path $folder | Out-Null
         $targets += Join-Path $folder "$($app.Name).lnk"
     }
-    foreach ($folder in $repairFolders) {
-        $candidate = Join-Path $folder "$($app.Name).lnk"
-        if (Test-Path -LiteralPath $candidate) { $targets += $candidate }
+    foreach ($folder in $duplicateFolders) {
+        $duplicate = Join-Path $folder "$($app.Name).lnk"
+        if (Test-Path -LiteralPath $duplicate) { Remove-Item -LiteralPath $duplicate -Force }
+    }
+    $taskbarPin = Join-Path $taskbarFolder "$($app.Name).lnk"
+    if ((Test-Path -LiteralPath $taskbarPin) -or ($app.Name -eq 'Ant Legion Multiverse' -and $oldTaskbarPin)) {
+        $targets += $taskbarPin
     }
     foreach ($shortcutPath in ($targets | Select-Object -Unique)) {
         $shortcut = $shell.CreateShortcut($shortcutPath)

@@ -24,7 +24,7 @@ def ensure_desktop_icons(repository_root: Path) -> tuple[Path, Path, Path]:
         generator = source_root / "scripts" / "generate_universe_icons.py"
         generation_root = source_root
     if not generator.is_file():
-        raise FileNotFoundError("The four-Universe icon generator is missing.")
+        raise FileNotFoundError("The Multiverse icon generator is missing.")
     subprocess.run([sys.executable, str(generator)], cwd=generation_root, check=True, timeout=60)
     generated_icons = generation_root / "assets" / "icons"
     icons = root / "assets" / "icons"
@@ -39,7 +39,7 @@ def ensure_desktop_icons(repository_root: Path) -> tuple[Path, Path, Path]:
     png_path = icons / "monkeybot_desktop.png"
     favicon_path = root / "app" / "static" / "favicon.png"
     if not ico_path.is_file() or not png_path.is_file():
-        raise RuntimeError("The four-Universe icon generator did not create the MonkeyBot assets.")
+        raise RuntimeError("The Multiverse icon generator did not create the MonkeyBot assets.")
     favicon_path.parent.mkdir(parents=True, exist_ok=True)
     if Image is None:
         # Pillow is optional at runtime: desktop icons still landed above;
