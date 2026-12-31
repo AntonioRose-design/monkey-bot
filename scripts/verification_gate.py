@@ -91,11 +91,28 @@ status check. Stdlib only, no network, deterministic.
                       parent; CI may also pass --head explicitly.
                       Main moving after the gate runs is caught only
                       by a rerun / strict up-to-date branch rule.
+                      Push events skip stale_base only: it is a
+                      pre-merge pull_request check, and after a
+                      merge lands on main the push run has no
+                      pull_request head/base repo facts (head repo
+                      None) and falls back to base HEAD~1, so a
+                      landed sync merge reads as merge-base !=
+                      previous main tip and fails a merge that
+                      already passed as a PR. On push every other
+                      check still runs against that base; on
+                      pull_request stale_base blocks exactly as
+                      above, sync exemption included. The event
+                      name is runner-supplied (GITHUB_EVENT_NAME,
+                      or --event-name when a workflow passes
+                      github.event_name explicitly); a PR
+                      label or sync flag never manufactures a skip,
+                      and any event other than exact "push" is
+                      judged, never skipped.
 
 Usage:
   verification_gate.py --root . --config verification-gate.json
   verification_gate.py --root . --config cfg.json --base origin/main
-  verification_gate.py --root . --config cfg.json --base <main-sha> --head <pr-head-sha>
+  verification_gate.py --root . --config cfg.json --base <main-sha> --head <pr-head-sha> --event-name pull_request
 Exit: 0 pass, 1 fail (block merge), 2 config/usage error (also block).
 """
 from __future__ import annotations
@@ -835,7 +852,8 @@ class Gate:
 
 
     # 8 stale base ----------------------------------------------------
-    def check_stale_base(self, base=None, head=None, sync=None):
+    def check_stale_base(self, base=None, head=None, sync=None,
+                         event_name=None):
         """No stale base: PR head must contain the current main tip.
 
         base is the current main head (CI: pull_request.base.sha);
@@ -852,7 +870,19 @@ class Gate:
         changes are exempt from screenshot evidence only, never
         from this. sync=None reads the workflow context from env;
         pass sync={} for no context (tests, manual runs).
+        event_name is the runner event: exact "push" skips this
+        pre-merge check only (the merge already landed on main;
+        the push payload carries no pull_request repo facts and
+        the base fallback HEAD~1 makes a landed sync merge read
+        stale). Every other check still runs on push, and every
+        other event, pull_request included, is judged as above.
         """
+        if event_name == "push":
+            self.notes.append(
+                "stale_base: skipped on push event (pre-merge "
+                "pull_request check; merge already landed on main, "
+                "other checks still run)")
+            return
         if not base:
             self.notes.append("stale_base: no --base, check not run "
                               "(CI passes the current main SHA)")
@@ -967,12 +997,13 @@ class Gate:
                   f"recut/rebase onto current main {base_sha[:12]} "
                   f"before merge (no stale base, no exceptions)")
 
-    def run(self, base=None, head=None, sync=None):
+    def run(self, base=None, head=None, sync=None, event_name=None):
         self.check_duplicate_nav(); self.check_old_styles()
         self.check_clean_replace(base); self.check_parity_stamp()
         self.check_routine_isolation(); self.check_whats_new_fresh()
         self.check_broken_styles(base)
-        self.check_stale_base(base, head, sync)
+        self.check_stale_base(base, head, sync,
+                              event_name=event_name)
         return self.fails
 
 def main(argv=None):
@@ -990,7 +1021,15 @@ def main(argv=None):
     ap.add_argument("--head-ref", default=None)
     ap.add_argument("--base-repo", default=None)
     ap.add_argument("--base-ref", default=None)
+    ap.add_argument("--event-name", default=None,
+                    help="runner event name (workflow passes "
+                         "github.event_name); exact 'push' skips "
+                         "only the pre-merge stale_base check, "
+                         "every other check still runs. Defaults "
+                         "to GITHUB_EVENT_NAME so a workflow that "
+                         "predates the flag still reports its event")
     a = ap.parse_args(argv)
+    event_name = a.event_name or os.environ.get("GITHUB_EVENT_NAME")
     sync = None
     if any(v is not None for v in (a.sync_exemption, a.head_repo,
                                    a.head_ref, a.base_repo,
@@ -1011,7 +1050,7 @@ def main(argv=None):
         print(f"::error::verification-gate config missing: {cp} (gate is not optional)")
         return 2
     gate = Gate(root, cfg)
-    fails = gate.run(a.base, a.head, sync)
+    fails = gate.run(a.base, a.head, sync, event_name=event_name)
     for n in gate.notes: print(f"note: {n}")
     if fails:
         print(f"VERIFICATION GATE: FAIL ({len(fails)}) - merge blocked")
