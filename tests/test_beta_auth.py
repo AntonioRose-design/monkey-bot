@@ -17,6 +17,7 @@ from app.beta_auth import (
     _oauth_state_cookie,
     _verify_oauth_state_cookie,
     _discord_config,
+    _validate_return_target,
 )
 from app.main import app
 
@@ -36,6 +37,7 @@ class BetaAuthTests(unittest.TestCase):
                 "DISCORD_CLIENT_SECRET",
                 "DISCORD_REDIRECT_URI",
                 "MONKEY_BOT_AUTH_ALLOWED_REDIRECTS",
+                "MONKEY_BOT_AUTH_SUCCESS_REDIRECT",
                 "MONKEY_BOT_DESKTOP",
                 "MONKEY_BOT_PORT",
                 "MONKEY_BOT_GUEST_ALLOWED_ORIGINS",
@@ -93,6 +95,24 @@ class BetaAuthTests(unittest.TestCase):
             headers={"Origin": "https://preview.ant-legion-multiverse.pages.dev"},
         )
         self.assertTrue(response.json()["guest_mode_enabled"])
+
+    def test_legacy_portal_candidate_migrates_to_multiverse(self):
+        legacy = "https://accountmaster" + ".pages.dev"
+        os.environ["MONKEY_BOT_AUTH_ALLOWED_REDIRECTS"] = legacy
+        target = _validate_return_target(self._request(), legacy + "/welcome")
+        self.assertEqual(target, "https://ant-legion-multiverse.pages.dev/welcome")
+
+    def test_legacy_success_redirect_fallback_migrates_to_multiverse(self):
+        legacy = "https://accountmaster" + ".pages.dev"
+        os.environ["MONKEY_BOT_AUTH_SUCCESS_REDIRECT"] = legacy + "/home"
+        target = _validate_return_target(self._request(), "")
+        self.assertEqual(target, "https://ant-legion-multiverse.pages.dev/home")
+
+    def _request(self):
+        from starlette.requests import Request as StarletteRequest
+        return StarletteRequest({"type": "http", "method": "GET", "path": "/",
+                                 "headers": [], "scheme": "http",
+                                 "server": ("127.0.0.1", 8000)})
 
     def test_beta_key_issues_a_48_hour_all_features_session(self):
         response = self.client.post("/api/auth/beta-key", json={"access_key": "test-beta-key"})

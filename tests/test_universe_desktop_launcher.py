@@ -116,11 +116,8 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         # in literal, escaped-regex, or URL-encoded form, any case.
         needles = ["accountmaster" + ".pages.dev",
                    "accountmaster" + r"\.pages\.dev",
-                   "accountmaster" + "%2epages%2edev"]
-        suffixes = {".py", ".html", ".js", ".json", ".md", ".ps1", ".sh",
-                    ".bat", ".txt", ".iss", ".yml", ".yaml", ".css",
-                    ".webmanifest", ".svg", ".toml", ".example", ".xml", ".ini",
-                    ".cfg", ".desktop", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ""}
+                   "accountmaster" + "%2epages%2edev",
+                   "accountmaster" + "%252epages%252edev"]
         surfaces = [".github", "app", "docs", "scripts", "installer", "packaging",
                     "data", "qa", "tools", "assets", "tests"]
         offenders = []
@@ -128,10 +125,12 @@ class UniverseDesktopLauncherTests(unittest.TestCase):
         for surface in surfaces:
             paths += [q for q in (ROOT / surface).rglob("*") if q.is_file()]
         paths += [q for q in ROOT.iterdir() if q.is_file()]
+        # Every file, every suffix (incl. .lock, double-suffix, binary):
+        # decode latin-1 so a needle embedded in any asset still trips.
         for path in paths:
-            if path.suffix.lower() not in suffixes:
+            if "__pycache__" in path.parts:
                 continue
-            text = path.read_text(encoding="utf-8", errors="ignore").lower()
+            text = path.read_bytes().decode("latin-1").lower()
             if any(n in text for n in needles):
                 offenders.append(str(path.relative_to(ROOT)))
         self.assertEqual(offenders, [])

@@ -158,11 +158,20 @@ def is_authorized_bearer(supplied: str, configured_api_token: str = "") -> bool:
     return verify_session_token(token) is not None
 
 
+def _migrate_legacy_portal(raw: str) -> str:
+    """Exact legacy portal host -> Multiverse portal (pre-rename enrolled machines)."""
+    parsed = urlparse(raw)
+    if (parsed.hostname or "").lower() == "accountmaster" + ".pages.dev":
+        return urlunparse((parsed.scheme, "ant-legion-multiverse.pages.dev",
+                           parsed.path, parsed.params, parsed.query, parsed.fragment))
+    return raw
+
+
 def _validate_return_target(request: Request, candidate: str = "") -> str:
     """Resolve a safe post-OAuth destination; cross-origin redirects require an allowlist."""
     configured_fallback = os.getenv("MONKEY_BOT_AUTH_SUCCESS_REDIRECT", "").strip()
     fallback = configured_fallback or (str(request.base_url).rstrip("/") + "/")
-    raw = str(candidate or fallback).strip()
+    raw = _migrate_legacy_portal(str(candidate or fallback).strip())
     parsed = urlparse(raw)
     if parsed.scheme not in {"https", "http"} or not parsed.netloc or parsed.username or parsed.password:
         raise HTTPException(status_code=400, detail="OAuth return URL must be an absolute HTTP(S) URL without credentials.")

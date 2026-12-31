@@ -65,12 +65,12 @@
         },
         {
           "path": "qa/screenshots/multiverse-url-multiplayer-desktop-1440.png",
-          "sha256": "d4fc93aa32a3995ed413944f9b3d76a931ad2ebc1eab4316ac7e65fcb422c88b",
+          "sha256": "ece3e858a5bc9a8683a4adfbb0a1c7243e5bf46ce3b0da1840782acf9bfe6c15",
           "viewport": "desktop"
         },
         {
           "path": "qa/screenshots/multiverse-url-multiplayer-mobile-390.png",
-          "sha256": "093514c0a4dc3fc82dc7f60619b63461196370c03d8dd987f0003328a3ad7993",
+          "sha256": "44e43eb2301c19a4075ed1bda668ef7653c41fa1b7f7cd1e9ffc840dcb7fa4a2",
           "viewport": "mobile"
         }
       ]
