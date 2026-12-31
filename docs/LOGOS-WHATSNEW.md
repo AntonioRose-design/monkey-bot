@@ -30,22 +30,23 @@ orbit bar. No legacy branding, no internal version stamps in the UI.
 
 ## Installer / shortcut icons (automatic on pull + launch)
 
-No hand-drop step anymore. All four approved realistic logos are
-embedded as 256px WebP text in `scripts/generate_universe_icons.py`
-(`EMBEDDED_APPROVED`, including `ant_legion_universe`). Clean
+No hand-drop step anymore. Three approved realistic logos are embedded as WebP text in
+`scripts/generate_universe_icons.py` (`EMBEDDED_APPROVED`);
+`ant_legion_multiverse` single source is the committed bar-less
+`assets/icons/ant_legion_multiverse.png` nine-planet art. Clean
 replacement: the old wide banner crest, the drawn/cartoon icon
 generators, and the hand-dropped approved-PNG override were deleted,
-not layered underneath — embedded approved art is the only source,
+not layered underneath — approved art is the only source,
 and missing art fails closed instead of drawing a substitute.
 
 Regeneration happens on every launch of any of the three apps
 (Ant Legion Multiverse, MonkeyBot Desktop, Monkey MultiPlayer) and in
 `install_windows.ps1` / `scripts\build_installer.ps1`. It writes
 multi-size `.ico` files (16/24/32/48/64/128/256) under both the
-underscore names (`ant_legion_universe.ico`, `monkeybot_desktop.ico`,
+underscore names (`ant_legion_multiverse.ico`, `monkeybot_desktop.ico`,
 `monkey_multiplayer.ico`, `monkey_emulator.ico`) and the hyphen
 aliases the standalone desktop-icons package uses
-(`ant-legion-universe.ico`, `monkeybot-desktop.ico`,
+(`ant-legion-multiverse.ico`, `monkeybot-desktop.ico`,
 `monkey-multiplayer.ico`), so no shortcut keeps stale art.
 
 After regenerating, `scripts/create_desktop_shortcut.ps1` repairs

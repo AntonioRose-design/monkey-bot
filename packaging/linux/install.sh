@@ -9,15 +9,16 @@ BIN_DIR="$HOME/.local/bin"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_THEME="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
 
+rm -f "$APP_DIR/ant-legion-universe.desktop" "$ICON_THEME/512x512/apps/ant_legion_universe.png"
 mkdir -p "$DEST" "$BIN_DIR" "$APP_DIR" "$ICON_THEME/512x512/apps"
 # Preserve user data across upgrades: never overwrite an existing data/.
 tar --exclude='./data' -cf - -C "$SRC" . | tar -xf - -C "$DEST"
 ln -sf "$DEST/monkeybot" "$BIN_DIR/monkeybot"
-for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
+for name in ant_legion_multiverse monkeybot_desktop monkey_multiplayer; do
   install -m 0644 "$DEST/assets/icons/$name.png" \
     "$ICON_THEME/512x512/apps/$name.png"
 done
-for entry in ant-legion-universe monkeybot-desktop monkey-multiplayer; do
+for entry in ant-legion-multiverse monkeybot-desktop monkey-multiplayer; do
   install -m 0644 "$DEST/share/applications/$entry.desktop" "$APP_DIR/$entry.desktop"
 done
 command -v update-desktop-database >/dev/null 2>&1 && \

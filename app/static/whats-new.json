@@ -111,6 +111,14 @@
   ],
   "monkeybot": [
     {
+      "badge": "Fixed",
+      "body": "The desktop shortcut icon and loading screen now show the approved nine-planet Ant Legion Multiverse art, whole scene, with the loading bar synced to the percentage. The old Universe icon files are removed, not left beside the new ones. Desktop now opens ant-legion-multiverse.pages.dev; sign in there once, since sessions do not carry across addresses. Included in this build; it counts as proven only after it works on a real setup.",
+      "curated": true,
+      "date": "2026-12-30",
+      "status": "merged-not-live-proven",
+      "title": "Desktop icon and loading screen: nine-planet Multiverse art"
+    },
+    {
       "badge": "Improved",
       "body": "Ant Legion Multiverse is the new name for the whole connected set: it shows on the MultiPlayer Open button, the master logo, the desktop app and its shortcuts, and the installers. The four universes inside it keep their names, and your existing shortcuts are replaced, not duplicated. Included in this build; it counts as proven only after it works on a real setup.",
       "curated": true,
@@ -223,16 +231,6 @@
       "sha": "e3e63e5",
       "status": "merged-not-live-proven",
       "title": "Linux version"
-    },
-    {
-      "badge": "Improved",
-      "body": "The top of the page is tidier and nothing gets clipped off the edge. Included in this build. It counts as proven only after it works on a real setup.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 191,
-      "sha": "963cf6f",
-      "status": "merged-not-live-proven",
-      "title": "Cleaner top bar"
     }
   ]
 }

@@ -65,7 +65,7 @@ console.log(JSON.stringify(out));
     def test_logos_are_real_webp_data_uris(self) -> None:
         self.assertEqual(
             set(self.out["logoPrefixes"]),
-            {"monkeybot", "monkeyEmulator", "antLegionUniverse"},
+            {"monkeybot", "monkeyEmulator", "antLegionMultiverse"},
         )
         for prefix in self.out["logoPrefixes"].values():
             self.assertEqual(prefix, "data:image/webp;base64")

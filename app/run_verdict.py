@@ -414,7 +414,7 @@ def verdict_line(v: dict) -> str:
 # --- Verdict delivery drain (Beard 2026-12-27) ---------------------------
 # Root cause fixed: the endpoint env only flipped state to "pending" and
 # nothing was ever sent. Delivery is now default-off and enrolled-only:
-# MONKEYBOT_VERDICT_ENDPOINT must name the allowlisted AccountMaster
+# MONKEYBOT_VERDICT_ENDPOINT must name the allowlisted Multiverse
 # receiver AND the enrolled Remote Fleet relay host credential must be
 # present (scan_delivery pattern); anything else is not_configured and
 # the drain is skipped entirely (no network, no delivery record, outbox
@@ -428,7 +428,7 @@ def verdict_line(v: dict) -> str:
 # verdict to compaction; acked run_ids are compacted out of the outbox
 # and recorded in delivery.jsonl, never resent.
 VERDICT_ENDPOINT_ALLOWLIST = frozenset({
-    "https://accountmaster.pages.dev/api/verdict-report",
+    "https://ant-legion-multiverse.pages.dev/api/verdict-report",
 })
 _HOST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _DRAIN_CAP = 3
@@ -441,6 +441,9 @@ _drain_threads_lock = threading.Lock()
 def _endpoint_state() -> tuple[str | None, str | None]:
     """(allowlisted endpoint, None) or (None, not_configured reason)."""
     raw = os.environ.get("MONKEYBOT_VERDICT_ENDPOINT", "").strip()
+    if raw == "https://accountmaster" + ".pages.dev/api/verdict-report":
+        # Enrolled machines pre-rename: migrate the exact legacy endpoint.
+        raw = "https://ant-legion-multiverse.pages.dev/api/verdict-report"
     if not raw:
         return None, "endpoint_not_set"  # default-off, never implicit
     if raw.casefold() in ("off", "none", "disabled"):

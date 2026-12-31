@@ -147,7 +147,7 @@ GitHub Actions runs the same test command on pushes and pull requests.
 
 The FastAPI service allows these exact browser origins by default:
 
-- `https://accountmaster.pages.dev` (the Swarm Command production origin)
+- `https://ant-legion-multiverse.pages.dev` (the Ant Legion Multiverse production origin)
 - `https://pages.dev` (included as requested; this is a different origin from the project subdomain)
 - `http://localhost:5173` (local Vite development)
 
@@ -303,7 +303,7 @@ Run from the cloned monkey-bot directory:
     if ([string]::IsNullOrWhiteSpace($token)) { throw "Token generation failed." }
     $env:MONKEY_BOT_API_TOKEN = $token
     [System.IO.File]::WriteAllText((Join-Path $env:TEMP "monkey-bot-api-token.txt"), $token)
-    $env:MONKEY_BOT_CORS_ORIGINS = "https://pages.dev,https://accountmaster.pages.dev,http://localhost:5173"
+    $env:MONKEY_BOT_CORS_ORIGINS = "https://pages.dev,https://ant-legion-multiverse.pages.dev,http://localhost:5173"
     $env:MONKEY_BOT_AUTOMATION_SCHEDULER = "1"
     $env:MONKEY_BOT_DB = (Join-Path $PWD "data\monkey-bot.sqlite3")
     .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -426,7 +426,7 @@ these without first proving which copy is live/imported:
   (Inno Setup), `MonkeyBot-Desktop.bat` (current desktop),
   `Launch-Monkey-Bot.bat` (legacy tunnel workflow),
   `Create-MonkeyBot-Desktop-Shortcut.bat`, `Create-MonkeyBot-Desktop.sh`,
-  `Create-Ant-Legion-Universe-Desktop.sh`.
+  `Create-Ant-Legion-Multiverse-Desktop.sh`.
 - **Vision generations:** `app/vision_intelligence.py`,
   `app/vision_intelligence_v3.py`, `app/vision_intelligence_v4.py`,
   `app/vision_intelligence_v5.py`, `app/vision_intelligence_v7.py`, plus

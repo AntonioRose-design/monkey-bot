@@ -107,10 +107,10 @@ class MonkeyBotBrowserTests(unittest.TestCase):
         self.assertTrue(dialog.evaluate("(el) => el.classList.contains('is-open')"))
         self.assertTrue(dialog.get_by_role("button", name="Start All Farms").is_visible())
         # Same-window navigation (no external browser pop-out).
-        self.page.route("**accountmaster.pages.dev**",
+        self.page.route("**ant-legion-multiverse.pages.dev**",
                         lambda route: route.fulfill(status=200, content_type="text/html", body="<title>AccountMaster</title>"))
         dialog.get_by_role("button", name="Switch Universe · 3 · AccountMaster").click(force=True)
-        self.page.wait_for_url("https://accountmaster.pages.dev/", timeout=15000)
+        self.page.wait_for_url("https://ant-legion-multiverse.pages.dev/", timeout=15000)
 
     def test_multiplayer_quick_actions_css_and_local_nest_autodiscovery(self):
         self.page.goto(self.base_url + "/multiplayer.html")

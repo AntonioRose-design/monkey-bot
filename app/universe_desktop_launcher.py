@@ -1,6 +1,7 @@
 """Native Ant Legion Multiverse desktop shell for Windows and Linux/ChromeOS."""
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import subprocess
@@ -16,27 +17,51 @@ HOST = "127.0.0.1"
 PORT = 8000
 BASE_URL = f"http://{HOST}:{PORT}"
 HEALTH_URL = f"{BASE_URL}/api/health"
-UNIVERSE_URL = os.getenv("ANT_LEGION_UNIVERSE_URL", "https://accountmaster.pages.dev").strip()
+_LEGACY_PORTAL = "https://accountmaster" + ".pages.dev"
+_portal_override = (os.getenv("ANT_LEGION_MULTIVERSE_URL") or os.getenv("ANT_LEGION_UNIVERSE_URL") or "").strip()
+# Installed machines may still carry the pre-rename portal in env; the exact
+# legacy value migrates to the Multiverse portal instead of pinning the old one.
+UNIVERSE_URL = ("https://ant-legion-multiverse.pages.dev"
+                if _portal_override.rstrip("/") == _LEGACY_PORTAL
+                else _portal_override or "https://ant-legion-multiverse.pages.dev")
 TITLE = "Ant Legion Multiverse"
-ICON_PNG = ROOT / "assets" / "icons" / "ant_legion_universe.png"
+ICON_PNG = ROOT / "assets" / "icons" / "ant_legion_multiverse.png"
 LOG_DIR = Path(os.getenv("LOCALAPPDATA") or Path.home() / ".local" / "share" / "AntLegionUniverse")
 LOG_PATH = LOG_DIR / "universe-desktop.log"
 _server: subprocess.Popen | None = None
 
-SPLASH_HTML = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+LOADING_ART = ROOT / "assets" / "multiverse-loading.webp"
+
+
+def _splash_html() -> str:
+    """Approved nine-planet loading art, whole scene, synced live bar.
+
+    The art carries the ANT LEGION MULTIVERSE title, so no duplicate
+    visible heading is layered over it. No localhost jargon on screen.
+    """
+    try:
+        art = "data:image/webp;base64," + base64.b64encode(LOADING_ART.read_bytes()).decode()
+    except OSError:
+        art = ""
+    img = f'<img class="art" alt="Ant Legion Multiverse" src="{art}">' if art else ""
+    return """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090b10;color:#f8fafc;font-family:Segoe UI,Arial,sans-serif}
-body{display:grid;place-items:center;background:radial-gradient(ellipse at 50% 22%,rgba(245,158,11,.17),transparent 48%),linear-gradient(145deg,#151923,#080a0f 70%)}
-.shell{width:min(680px,88vw);text-align:center;padding:42px 30px}.eyebrow{font:800 10px ui-monospace,monospace;letter-spacing:.28em;color:#fbbf24}
-h1{font-size:clamp(25px,5vw,39px);letter-spacing:.08em;margin:12px 0 8px;font-weight:900;background:linear-gradient(90deg,#fff7d6,#fbbf24,#fff1b8);-webkit-background-clip:text;color:transparent}
-.sub{font:800 10px ui-monospace,monospace;letter-spacing:.22em;color:#9ca3af;margin:0 0 35px}
-.track{height:10px;border-radius:20px;background:#242a34;border:1px solid rgba(245,197,66,.35);overflow:hidden;box-shadow:0 0 22px rgba(245,158,11,.1)}
-.fill{height:100%;width:0;background:linear-gradient(90deg,#b7791f,#facc15,#fff0a6);box-shadow:0 0 18px rgba(250,204,21,.7);transition:width .22s ease}
-.percent{display:flex;justify-content:space-between;margin:11px 0 24px;font:800 11px ui-monospace,monospace;color:#fcd34d}
-.steps{display:grid;gap:11px;text-align:left;max-width:510px;margin:auto}.step{display:flex;align-items:center;gap:11px;color:#687386;font:700 11px ui-monospace,monospace;letter-spacing:.04em}.dot{width:8px;height:8px;border-radius:50%;background:#374151;box-shadow:0 0 0 4px rgba(255,255,255,.025)}.step.active{color:#fef3c7}.step.active .dot{background:#facc15;box-shadow:0 0 14px #facc15}.step.done{color:#d6a83d}.step.done .dot{background:#d6a83d}
-.credit{margin-top:31px;color:#64748b;font:800 8px ui-monospace,monospace;letter-spacing:.2em}
-</style></head><body><main class="shell"><div class="eyebrow">CO-FOUNDERS BEARD / MONKEY PRESENT</div><h1>ANT LEGION MULTIVERSE</h1><p class="sub">ALL UNIVERSES • ONE LEGION</p><div class="track"><div class="fill" id="fill"></div></div><div class="percent"><span id="status">INITIALIZING</span><b id="pct">0%</b></div><div class="steps"><div class="step active" id="s1"><i class="dot"></i>Initializing Local Execution Engine...</div><div class="step" id="s2"><i class="dot"></i>Connecting Multiverse Bridge (localhost:8000)...</div><div class="step" id="s3"><i class="dot"></i>Loading Ant Legion Multiverse...</div></div></main>
+body{display:grid;place-items:center;background:#090b10}
+.shell{width:min(1100px,96vw);text-align:center;padding:18px}
+.eyebrow{font:800 10px ui-monospace,monospace;letter-spacing:.28em;color:#fbbf24;margin-bottom:10px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.stage{position:relative;width:100%}.art{display:block;width:100%;height:auto;max-height:62vh;object-fit:contain;margin:auto}
+.sub{font:800 10px ui-monospace,monospace;letter-spacing:.22em;color:#9ca3af;margin:12px 0 14px}
+.track{height:12px;border-radius:20px;background:#242a34;border:1px solid rgba(245,197,66,.35);overflow:hidden}
+.fill{height:100%;width:0;background:linear-gradient(90deg,#b7791f,#facc15,#fff0a6);transition:width .22s ease}
+.percent{display:flex;justify-content:space-between;margin:10px 0 16px;font:800 11px ui-monospace,monospace;color:#fcd34d}
+.steps{display:grid;gap:9px;text-align:left;max-width:510px;margin:auto}.step{display:flex;align-items:center;gap:11px;color:#687386;font:700 11px ui-monospace,monospace}.dot{width:8px;height:8px;border-radius:50%;background:#374151}.step.active{color:#fef3c7}.step.active .dot{background:#facc15;box-shadow:0 0 14px #facc15}.step.done{color:#d6a83d}.step.done .dot{background:#d6a83d}
+</style></head><body><main class="shell"><div class="eyebrow">CO-FOUNDERS BEARD / MONKEY PRESENT</div><h1 class="sr">ANT LEGION MULTIVERSE</h1><div class="stage">""" + img + """</div><div class="track"><div class="fill" id="fill"></div></div><p class="sub">ALL UNIVERSES • ONE LEGION</p><div class="percent"><span id="status">INITIALIZING</span><b id="pct">0%</b></div><div class="steps"><div class="step active" id="s1"><i class="dot"></i>Initializing Local Execution Engine...</div><div class="step" id="s2"><i class="dot"></i>Connecting Multiverse Bridge...</div><div class="step" id="s3"><i class="dot"></i>Loading Ant Legion Multiverse...</div></div></main>
 <script>window.setProgress=(n,label)=>{n=Math.max(0,Math.min(100,Number(n)||0));document.getElementById('fill').style.width=n+'%';document.getElementById('pct').textContent=Math.round(n)+'%';if(label)document.getElementById('status').textContent=label.toUpperCase();['s1','s2','s3'].forEach((id,i)=>{let e=document.getElementById(id);e.classList.toggle('active',n<(i+1)*34&&n>=i*34);e.classList.toggle('done',n>=(i+1)*34)})};</script></body></html>"""
+
+
+SPLASH_HTML = _splash_html()
 
 
 def _log_setup() -> None:
@@ -48,8 +73,8 @@ def _log_setup() -> None:
 def _prod_universe_url() -> str:
     """Hosted Universe URL keyed by the live prod build.
 
-    Fetches AccountMaster /build-info.json (no-store) so the persistent
-    webview profile can never pin an old AccountMaster build: a new
+    Fetches the Multiverse /build-info.json (no-store) so the persistent
+    webview profile can never pin an old Multiverse build: a new
     deploy changes ?v= and the shell loads the new build. Offline or
     unknown build falls back to the bare URL and says so in the log —
     parity unproven, never claimed.
@@ -215,7 +240,7 @@ def _run_windows() -> int:
     def on_shown():
         try:
             from .desktop_launcher import _apply_windows_window_icon
-            _apply_windows_window_icon(ROOT / "assets" / "icons" / "ant_legion_universe.ico")
+            _apply_windows_window_icon(ROOT / "assets" / "icons" / "ant_legion_multiverse.ico")
         except Exception:
             logging.exception("Could not apply the native Universe icon.")
         threading.Thread(target=progress_worker, name="universe-startup", daemon=True).start()
@@ -259,7 +284,7 @@ def _run_linux() -> int:
             view.page().runJavaScript("window.setProgress(35,'INITIALIZING LOCAL ENGINE')")
         elif elapsed < .95:
             progress = max(progress, 70)
-            view.page().runJavaScript("window.setProgress(70,'CONNECTING UNIVERSE BRIDGE')")
+            view.page().runJavaScript("window.setProgress(70,'CONNECTING MULTIVERSE BRIDGE')")
         else:
             ready = _health_ready(timeout=.01)
             progress = 100

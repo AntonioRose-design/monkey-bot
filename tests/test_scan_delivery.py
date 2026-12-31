@@ -74,3 +74,29 @@ def test_forward_requires_enrolled_host_credential(monkeypatch, tmp_path):
     monkeypatch.delenv("MONKEY_BOT_REMOTE_HOST_TOKEN", raising=False)
     result = scan_delivery.forward_bundle(BUNDLE)
     assert result["delivered"] == [] and "not enrolled" in result["error"]
+
+
+def test_forward_non_delivery_names_multiverse(monkeypatch):
+    monkeypatch.setenv("MONKEY_BOT_REMOTE_HOST_ID", "host-1")
+    monkeypatch.setenv("MONKEY_BOT_REMOTE_HOST_TOKEN", "x" * 40)
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b'{"ok": false, "delivered": [], "error": "nope"}'
+
+    seen = {}
+
+    def _open(request, timeout=0):
+        seen["url"] = request.full_url
+        return _Resp()
+
+    monkeypatch.setattr(scan_delivery, "urlopen", _open)
+    result = scan_delivery.forward_bundle(BUNDLE)
+    assert seen["url"] == "https://ant-legion-multiverse.pages.dev/api/scan-report"
+    assert result["error"].startswith("Ant Legion Multiverse did not deliver")

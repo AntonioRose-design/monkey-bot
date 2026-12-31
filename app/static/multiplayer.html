@@ -192,8 +192,8 @@ details.sources-panel summary::-webkit-details-marker{display:none}
  <div class="universe-orbitnav">
   <a href="http://localhost:8000/"><i class="orbit-dot"></i>1 · MonkeyBot</a>
   <a href="http://localhost:8000/?view=multiplayer" aria-current="page"><i class="orbit-dot"></i>2 · Monkey MultiPlayer</a>
-  <a href="https://accountmaster.pages.dev/"><i class="orbit-dot"></i>3 · AccountMaster</a>
-  <a href="https://accountmaster.pages.dev/ant-meta/index.html"><i class="orbit-dot"></i>4 · Ant META</a>
+  <a href="https://ant-legion-multiverse.pages.dev/"><i class="orbit-dot"></i>3 · AccountMaster</a>
+  <a href="https://ant-legion-multiverse.pages.dev/ant-meta/index.html"><i class="orbit-dot"></i>4 · Ant META</a>
  </div>
  <div class="universe-status-pills"><span>50 runnable routines · 49 Matrix profiles + Deep Tally</span><span>Eco Mode · 15 FPS</span></div>
 </nav>
@@ -983,7 +983,7 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
    if(actionName==='auto-setup-emulator'){$('autoSetup').click();return}
    if(actionName==='scan-pc-emulators'){$('discover').click();return}
    if(actionName==='sync-ant-legion-apk'){$('syncApk').click();return}
-   const urls={'switch-accountmaster':'https://accountmaster.pages.dev/','switch-ant-meta':'https://accountmaster.pages.dev/ant-meta/index.html','switch-monkeybot':'http://localhost:8000/','switch-multiplayer':'http://localhost:8000/?view=multiplayer'};
+   const urls={'switch-accountmaster':'https://ant-legion-multiverse.pages.dev/','switch-ant-meta':'https://ant-legion-multiverse.pages.dev/ant-meta/index.html','switch-monkeybot':'http://localhost:8000/','switch-multiplayer':'http://localhost:8000/?view=multiplayer'};
    if(urls[actionName]){window.location.assign(urls[actionName]);return}
   }catch(error){status.textContent=error.message||'Quick Action failed.'}
  });
@@ -1063,7 +1063,7 @@ const showQuickActions=()=>{$('quickActionsModal').classList.add('is-open');$('q
   }else if(result.message)say(result.message);
   return result;
  });});
- $('universe').addEventListener('click',()=>window.location.assign('https://accountmaster.pages.dev'));
+ $('universe').addEventListener('click',()=>window.location.assign('https://ant-legion-multiverse.pages.dev'));
  document.querySelectorAll('[data-state-filter]').forEach(btn=>btn.addEventListener('click',()=>{stateFilter=btn.dataset.stateFilter;render()}));
  $('search').addEventListener('input',render);$('group').addEventListener('change',render);$('sort').addEventListener('change',render);
  $('list').addEventListener('click',event=>{

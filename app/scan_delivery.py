@@ -7,8 +7,8 @@ reached Discord.
 
 Clean replacement: the browser posts the bundle to this local route. The
 backend (1) saves the bundle into Downloads and verifies the file landed,
-then (2) forwards it to the AccountMaster scan endpoint, proving this PC
-with the already-enrolled Remote Fleet host credential. AccountMaster
+then (2) forwards it to the Multiverse scan endpoint, proving this PC
+with the already-enrolled Remote Fleet host credential. The Multiverse host
 verifies that credential against the relay worker server-side before it
 posts to Discord, so no webhook or admin session ever reaches the desktop
 page. Every outcome is reported honestly: saved, delivered, or the exact
@@ -30,7 +30,7 @@ from fastapi.responses import JSONResponse
 
 router = APIRouter(tags=["scan-delivery"])
 
-ACCOUNTMASTER_SCAN_URL = "https://accountmaster.pages.dev/api/scan-report"
+MULTIVERSE_SCAN_URL = "https://ant-legion-multiverse.pages.dev/api/scan-report"
 _MAX_BUNDLE_BYTES = 12_000_000
 _HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -69,14 +69,14 @@ def save_bundle(bundle: dict[str, Any]) -> Path:
 
 
 def forward_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
-    """Forward to AccountMaster with the enrolled relay host credential."""
+    """Forward to the Multiverse host with the enrolled relay host credential."""
     config = _remote_config()
     host_id = str(os.getenv("MONKEY_BOT_REMOTE_HOST_ID") or config.get("host_id") or "").strip()
     host_token = str(os.getenv("MONKEY_BOT_REMOTE_HOST_TOKEN") or config.get("host_token") or "").strip()
     if not _HOST_ID.match(host_id) or len(host_token) < 32:
         return {"delivered": [], "error": "relay host credential not enrolled on this PC"}
     request = URLRequest(
-        ACCOUNTMASTER_SCAN_URL,
+        MULTIVERSE_SCAN_URL,
         data=json.dumps(bundle).encode("utf-8"),
         method="POST",
         headers={
@@ -95,11 +95,11 @@ def forward_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
             detail = str(json.loads(exc.read().decode("utf-8")).get("error") or "")
         except Exception:
             pass
-        return {"delivered": [], "error": f"AccountMaster scan endpoint HTTP {exc.code} {detail}".strip()}
+        return {"delivered": [], "error": f"Multiverse scan endpoint HTTP {exc.code} {detail}".strip()}
     except (URLError, TimeoutError, ValueError) as exc:
-        return {"delivered": [], "error": f"AccountMaster scan endpoint unreachable: {exc}"}
+        return {"delivered": [], "error": f"Multiverse scan endpoint unreachable: {exc}"}
     if not result.get("ok") or not result.get("delivered"):
-        return {"delivered": [], "error": f"AccountMaster did not deliver: {result.get('error', 'unknown')}"}
+        return {"delivered": [], "error": f"Ant Legion Multiverse did not deliver: {result.get('error', 'unknown')}"}
     return result
 
 

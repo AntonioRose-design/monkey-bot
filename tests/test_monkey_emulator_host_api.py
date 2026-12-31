@@ -28,28 +28,28 @@ class MonkeyEmulatorHostApiTests(unittest.TestCase):
         response = self.client.options(
             "/api/monkey-emulator/launch",
             headers={
-                "Origin": "https://accountmaster.pages.dev",
+                "Origin": "https://ant-legion-multiverse.pages.dev",
                 "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": "authorization,content-type",
                 "Access-Control-Request-Private-Network": "true",
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers.get("access-control-allow-origin"), "https://accountmaster.pages.dev")
+        self.assertEqual(response.headers.get("access-control-allow-origin"), "https://ant-legion-multiverse.pages.dev")
         self.assertEqual(response.headers.get("access-control-allow-private-network"), "true")
 
     def test_upload_preflight_allows_digest_and_filename_headers(self):
         response = self.client.options(
             "/api/monkey-emulator/provision-base",
             headers={
-                "Origin": "https://accountmaster.pages.dev",
+                "Origin": "https://ant-legion-multiverse.pages.dev",
                 "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": "authorization,content-type,x-content-sha256,x-file-name",
                 "Access-Control-Request-Private-Network": "true",
             },
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers.get("access-control-allow-origin"), "https://accountmaster.pages.dev")
+        self.assertEqual(response.headers.get("access-control-allow-origin"), "https://ant-legion-multiverse.pages.dev")
         self.assertEqual(response.headers.get("access-control-allow-private-network"), "true")
         allowed = response.headers.get("access-control-allow-headers", "").lower()
         self.assertIn("x-content-sha256", allowed)

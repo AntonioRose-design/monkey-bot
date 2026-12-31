@@ -219,10 +219,10 @@ try {
     }
 
     # Build an auto-connect deep link. The token is only ever placed in the
-    # launch URL so AccountMaster can capture it into sessionStorage and remove
+    # launch URL so the Multiverse app can capture it into sessionStorage and remove
     # it from the address bar immediately. It is shown only in this interactive
     # terminal for reuse; do not write it to persistent logs or public channels.
-    $autoConnectUrl = 'https://accountmaster.pages.dev/?monkey_url=' +
+    $autoConnectUrl = 'https://ant-legion-multiverse.pages.dev/?monkey_url=' +
         [Uri]::EscapeDataString($tunnelUrl) + '&monkey_token=' +
         [Uri]::EscapeDataString($env:MONKEY_BOT_API_TOKEN) + '#monkeybot'
     $autoConnectOpened = $false
@@ -230,7 +230,7 @@ try {
         Start-Process -FilePath $autoConnectUrl
         $autoConnectOpened = $true
     } catch {
-        Write-Warning 'Could not open Swarm Command automatically. Open https://accountmaster.pages.dev/#monkeybot manually.'
+        Write-Warning 'Could not open Ant Legion Multiverse automatically. Open https://ant-legion-multiverse.pages.dev/#monkeybot manually.'
     }
 
     Write-Host ''

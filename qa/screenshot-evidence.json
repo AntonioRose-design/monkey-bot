@@ -22,6 +22,58 @@
           "viewport": "mobile"
         }
       ]
+    },
+    {
+      "base_ref": "5c45ea43e6b285601d2bc4522c9bfd8da8b967cf",
+      "files": [
+        "app/static/logos-whatsnew.js"
+      ],
+      "overlap": "pass",
+      "page": "Ant Legion Multiverse master mark (bar-less nine-planet logo)",
+      "screenshots": [
+        {
+          "path": "qa/screenshots/multiverse-master-mark-desktop-1440.png",
+          "sha256": "a18d0323706bdeba75463c810a19e011b7abc304b8f733d0bb07895c9fafecc8",
+          "viewport": "desktop"
+        },
+        {
+          "path": "qa/screenshots/multiverse-master-mark-mobile-390.png",
+          "sha256": "39f2f6db139106054b5bb06d023678f2db257a3d91081b37f8c3229375155028",
+          "viewport": "mobile"
+        }
+      ]
+    },
+    {
+      "base_ref": "5c45ea43e6b285601d2bc4522c9bfd8da8b967cf",
+      "files": [
+        "app/static/index.html",
+        "app/static/multiplayer.html",
+        "app/static/logos-whatsnew.js"
+      ],
+      "overlap": "pass",
+      "page": "MonkeyBot Desktop sign-in + MultiPlayer (Multiverse URL cutover links)",
+      "screenshots": [
+        {
+          "path": "qa/screenshots/multiverse-url-desktop-1440.png",
+          "sha256": "4908e5ec554706ec7742846a26f552d1372620146caa9730f99d30b4ba11c0bc",
+          "viewport": "desktop"
+        },
+        {
+          "path": "qa/screenshots/multiverse-url-mobile-390.png",
+          "sha256": "0e1644402fa8f65941bcedc7607137d12cd0a7021ed2fad77ec0cb79463f7f60",
+          "viewport": "mobile"
+        },
+        {
+          "path": "qa/screenshots/multiverse-url-multiplayer-desktop-1440.png",
+          "sha256": "ece3e858a5bc9a8683a4adfbb0a1c7243e5bf46ce3b0da1840782acf9bfe6c15",
+          "viewport": "desktop"
+        },
+        {
+          "path": "qa/screenshots/multiverse-url-multiplayer-mobile-390.png",
+          "sha256": "44e43eb2301c19a4075ed1bda668ef7653c41fa1b7f7cd1e9ffc840dcb7fa4a2",
+          "viewport": "mobile"
+        }
+      ]
     }
   ],
   "version": 1

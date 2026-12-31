@@ -2,6 +2,7 @@
 # MonkeyBot Linux (Debian/Ubuntu, incl. ChromeOS Crostini) source install.
 # For a packaged install use the tarball/.deb from
 # packaging/linux/build_linux_release.sh instead.
+rm -f "$HOME/.local/share/applications/ant-legion-universe.desktop" "$HOME/.local/share/icons/hicolor/512x512/apps/ant_legion_universe.png"
 set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
@@ -55,7 +56,7 @@ echo "[Ant Legion Multiverse] Generating the universe desktop icons…"
 PYTHONPATH="$ROOT" .venv/bin/python -c "import app.main; print('MonkeyBot FastAPI import: OK')"
 
 ICON_ROOT="$ROOT/assets/icons"
-for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
+for name in ant_legion_multiverse monkeybot_desktop monkey_multiplayer; do
   test -s "$ICON_ROOT/$name.png"
 done
 
@@ -68,7 +69,7 @@ if command -v xdg-user-dir >/dev/null 2>&1; then
 fi
 mkdir -p "$APP_DIR" "$DESKTOP_DIR" "$ICON_THEME/512x512/apps"
 
-for name in ant_legion_universe monkeybot_desktop monkey_multiplayer; do
+for name in ant_legion_multiverse monkeybot_desktop monkey_multiplayer; do
   install -m 0644 "$ICON_ROOT/$name.png" "$ICON_THEME/512x512/apps/$name.png"
 done
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
@@ -110,15 +111,15 @@ DESKTOP
   fi
 }
 
-write_desktop_entry "ant-legion-universe.desktop" "Ant Legion Multiverse" "Four connected universes, one Legion" \
-  "app.universe_desktop_launcher" "ant_legion_universe"
+write_desktop_entry "ant-legion-multiverse.desktop" "Ant Legion Multiverse" "Nine universes, one Legion" \
+  "app.universe_desktop_launcher" "ant_legion_multiverse"
 write_desktop_entry "monkeybot-desktop.desktop" "MonkeyBot Desktop" "Local Ant Legion automation control center" \
   "app.linux_desktop_launcher" "monkeybot_desktop"
 write_desktop_entry "monkey-multiplayer.desktop" "Monkey MultiPlayer" "Manage Ant Legion Android instances and farm queues" \
   "app.multiplayer_launcher" "monkey_multiplayer" "--icon monkey_multiplayer"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
-  for file in "$APP_DIR/ant-legion-universe.desktop" "$APP_DIR/monkeybot-desktop.desktop" "$APP_DIR/monkey-multiplayer.desktop"; do
+  for file in "$APP_DIR/ant-legion-multiverse.desktop" "$APP_DIR/monkeybot-desktop.desktop" "$APP_DIR/monkey-multiplayer.desktop"; do
     desktop-file-validate "$file"
   done
 fi

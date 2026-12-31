@@ -90,7 +90,7 @@ if ($LASTEXITCODE -ne 0) { throw 'The four-Universe icon generator failed.' }
 $iconRoot = Join-Path $root 'assets\icons'
 # Keep the four generated universe icon assets available to each app surface,
 # but only the three supported desktop launchers are materialized below.
-foreach ($iconName in @('ant_legion_universe', 'monkeybot_desktop', 'monkey_multiplayer', 'monkey_emulator')) {
+foreach ($iconName in @('ant_legion_multiverse', 'monkeybot_desktop', 'monkey_multiplayer', 'monkey_emulator')) {
     # The legacy emulator icon remains an asset for the in-app Universe selector only.
     $legacyEmulatorIcon = Join-Path $iconRoot 'monkey_emulator.ico'
     $legacyEmulatorPng = Join-Path $iconRoot 'monkey_emulator.png'
@@ -100,7 +100,7 @@ foreach ($iconName in @('ant_legion_universe', 'monkeybot_desktop', 'monkey_mult
     }
 }
 $apps = @(
-    @{ Name = 'Ant Legion Multiverse'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_universe.ico'); Description = 'Ant Legion Multiverse — all four Universes, one Legion' },
+    @{ Name = 'Ant Legion Multiverse'; Args = '-m app.universe_desktop_launcher'; Icon = (Join-Path $iconRoot 'ant_legion_multiverse.ico'); Description = 'Ant Legion Multiverse — nine universes, one Legion' },
     @{ Name = 'MonkeyBot Desktop'; Args = '-m app.desktop_launcher'; Icon = (Join-Path $iconRoot 'monkeybot_desktop.ico'); Description = 'MonkeyBot Desktop — local automation and Vision Intelligence 6.0' },
     @{ Name = 'Monkey MultiPlayer'; Args = '-m app.multiplayer_launcher --icon monkey_multiplayer'; Icon = (Join-Path $iconRoot 'monkey_multiplayer.ico'); Description = 'Monkey MultiPlayer — Ant Legion Android instance manager' }
 )
@@ -109,7 +109,7 @@ foreach ($app in $apps) {
 }
 $desktop = [Environment]::GetFolderPath('Desktop')
 $programs = [Environment]::GetFolderPath('Programs')
-$startFolder = Join-Path $programs 'Ant Legion Multiverse'
+$startFolder = $programs
 New-Item -ItemType Directory -Force -Path $desktop,$startFolder | Out-Null
 # Remove the retired duplicate launcher from previous installs before creating the three supported shortcuts.
 $legacyFolder = Join-Path $programs 'Ant Legion Universe'
@@ -125,6 +125,12 @@ foreach ($legacyPath in $legacyShortcuts) {
     if (Test-Path -LiteralPath $legacyPath) {
         Remove-Item -LiteralPath $legacyPath -Force
     }
+}
+foreach ($oldFolder in @($legacyFolder, (Join-Path $programs 'Ant Legion Multiverse'), "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Universe", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Multiverse")) {
+    if (Test-Path -LiteralPath $oldFolder) { Remove-Item -LiteralPath $oldFolder -Recurse -Force }
+}
+foreach ($duplicate in @("$env:PUBLIC\Desktop\Ant Legion Universe.lnk", "$env:PUBLIC\Desktop\Ant Legion Multiverse.lnk", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Universe.lnk", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Ant Legion Multiverse.lnk")) {
+    if (Test-Path -LiteralPath $duplicate) { Remove-Item -LiteralPath $duplicate -Force }
 }
 $shell = New-Object -ComObject WScript.Shell
 
