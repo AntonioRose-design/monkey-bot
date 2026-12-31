@@ -1,2 +1,4 @@
-# Screenshot evidence PNGs must stay byte-identical on Windows checkouts (Beard)
+# Byte-identical checkouts on Windows and Linux (Beard): LF text,
+# binary PNG evidence, so hashes and text tests match every platform.
+* text=auto eol=lf
 *.png binary
