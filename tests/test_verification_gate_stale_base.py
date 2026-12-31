@@ -17,7 +17,11 @@ deadlock while fake sync label, fork head, wrong repo/branch,
 old head, target-only content and conflicting sync all fail,
 and the data-only What's New carve-out (screenshot-evidence
 only, #308) is preserved on a current base while never
-exempting a stale one.
+exempting a stale one. stale_base is a pre-merge pull_request
+check: on a push to main (merge already landed, base fallback
+HEAD~1, no pull_request repo facts) only stale_base is skipped
+and every other check still runs, while a stale feature PR and
+a fake sync claim still fail on pull_request.
 """
 from __future__ import annotations
 
@@ -119,12 +123,14 @@ class StaleBaseMutationTests(unittest.TestCase):
         self.commit_all(name)
         return self.sha("HEAD")
 
-    def stale_fails(self, base, head=None, sync=None):
+    def stale_fails(self, base, head=None, sync=None,
+                    event_name=None):
         # sync=None in tests means NO workflow context ({}), so a
         # real Actions event payload in CI cannot leak into a
         # mutation; env-context tests opt in explicitly.
         gate = gate_mod.Gate(self.root, CFG)
-        gate.check_stale_base(base, head, {} if sync is None else sync)
+        gate.check_stale_base(base, head, {} if sync is None else sync,
+                              event_name=event_name)
         return gate
 
     def test_stale_base_fails_named(self):
@@ -394,14 +400,16 @@ class StaleBaseMutationTests(unittest.TestCase):
         self.assertTrue(any("[stale_base]" in f for f in gate.fails),
                         gate.fails)
 
-    def run_cli(self, base, head, *extra):
+    def run_cli(self, base, head, *extra, env_extra=None):
         (self.root / "gate.json").write_text("{}", encoding="utf-8")
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("GATE_", "GITHUB_"))}
+        env.update(env_extra or {})
+        head_args = [] if head is None else ["--head", head]
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "verification_gate.py"),
              "--root", str(self.root), "--config", "gate.json",
-             "--base", base, "--head", head, *extra],
+             "--base", base, *head_args, *extra],
             capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=120, check=False, env=env)
 
@@ -450,6 +458,110 @@ class StaleBaseMutationTests(unittest.TestCase):
         self.assertIn("stale_base: merge-base == current main",
                       result.stdout)
 
+    def push_sync_merge_shape(self):
+        """Merged sync on the target main, as the push run sees it.
+
+        Target main already carries a prior sync merge; the new
+        sync merge commit is HEAD, so the workflow fallback base
+        HEAD~1 is the previous target tip and the derived non-base
+        parent is the source main tip. merge-base(source tip,
+        previous target tip) is the last-synced ancestor, never
+        the previous target tip, and a push event carries no
+        pull_request head/base repo facts (head repo None). That
+        shape failed stale_base on the target main push run even
+        though the merge had already landed and passed as a PR.
+        Returns (previous_target_tip, sync_merge_head).
+        """
+        base, head = self.sync_shape()
+        self.git("checkout", "-q", "-b", "sync-merged", base)
+        self.git("merge", "-q", "--no-ff", "--no-edit", head)
+        return base, self.sha("HEAD")
+
+    def test_push_sync_merge_skips_only_stale_base(self):
+        # Regression: push to main after a sync merge must not
+        # rerun the pre-merge stale_base PR check against HEAD~1.
+        base, merged = self.push_sync_merge_shape()
+        self.assertEqual(self.sha("HEAD"), merged)
+        # CI passes no --head: HEAD is the landed sync merge and
+        # base is its first parent (HEAD~1), so the derived
+        # non-base parent is the source tip. Judged as a
+        # pull_request that shape still fails closed: no PR facts
+        # on a push payload can verify a sync (head repo None).
+        gate = self.stale_fails(base, event_name="pull_request")
+        self.assertTrue(any("[stale_base]" in f
+                            and "head repo None" in f
+                            for f in gate.fails), gate.fails)
+        # On push, stale_base alone is skipped, named in a note.
+        gate = self.stale_fails(base, event_name="push")
+        self.assertEqual(gate.fails, [], gate.fails)
+        self.assertTrue(any("stale_base: skipped on push" in n
+                            for n in gate.notes), gate.notes)
+        # Every other check still runs on push: the full gate on
+        # this minimal tree fails other checks, never stale_base.
+        full = gate_mod.Gate(self.root, CFG)
+        full.run(base, None, {}, event_name="push")
+        self.assertFalse(any("[stale_base]" in f
+                             for f in full.fails), full.fails)
+        self.assertTrue(full.fails, "other checks must still run")
+        self.assertTrue(any("broken-styles:" in n
+                            for n in full.notes), full.notes)
+        # CLI wiring: explicit event, and the runner env fallback
+        # for a workflow that predates the flag.
+        for extra, env_extra in (
+                (("--event-name", "push"), None),
+                ((), {"GITHUB_EVENT_NAME": "push"})):
+            result = self.run_cli(base, None, *extra,
+                                  env_extra=env_extra)
+            self.assertNotIn("[stale_base]", result.stdout)
+            self.assertIn("stale_base: skipped on push",
+                          result.stdout)
+
+    def test_stale_feature_pr_still_fails_on_pull_request(self):
+        # The push skip must not weaken the pre-merge check: a
+        # feature branch cut from old main still blocks its PR.
+        head = self.branch_with("stale-pr-event", self.old_main)
+        gate = self.stale_fails(self.main, head,
+                                event_name="pull_request")
+        self.assertTrue(any("[stale_base]" in f
+                            for f in gate.fails), gate.fails)
+        result = self.run_cli(self.main, head,
+                              "--event-name", "pull_request")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("[stale_base]", result.stdout)
+        # Only the exact push event skips; anything else is judged.
+        for event in ("workflow_dispatch", "Push", ""):
+            gate = self.stale_fails(self.main, head,
+                                    event_name=event)
+            self.assertTrue(any("[stale_base]" in f
+                                for f in gate.fails),
+                            (event, gate.fails))
+
+    def test_fake_sync_still_fails_on_pull_request(self):
+        # A sync claim with wrong facts on a pull_request fails,
+        # push skip or not: the skip is keyed to the runner event,
+        # never to a label, flag, or claimed sync shape.
+        base, head = self.sync_shape()
+        fake = dict(SYNC_OK, head_ref="fix/sync-please",
+                    labels=["sync"])
+        gate = self.stale_fails(base, head, fake,
+                                event_name="pull_request")
+        self.assertTrue(any("[stale_base]" in f
+                            and "sync exemption not verified" in f
+                            for f in gate.fails), gate.fails)
+        result = self.run_cli(
+            base, head, "--event-name", "pull_request",
+            "--sync-exemption=true",
+            "--head-repo", "someone/monkey-bot",
+            "--head-ref", "main",
+            "--base-repo", "monkey1923/monkey-bot",
+            "--base-ref", "main")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("[stale_base]", result.stdout)
+        # The exact verified sync still passes on pull_request.
+        gate = self.stale_fails(base, head, dict(SYNC_OK),
+                                event_name="pull_request")
+        self.assertEqual(gate.fails, [], gate.fails)
+
 
 class ShippedWiringTests(unittest.TestCase):
     def test_workflow_passes_current_main_and_full_history(self):
@@ -462,6 +574,16 @@ class ShippedWiringTests(unittest.TestCase):
         self.assertIn("--base \"${{ github.event.pull_request.base.sha",
                       wf)
         self.assertIn("fetch-depth: 0", wf)
+        # Both triggers run the gate, and the runner sets
+        # GITHUB_EVENT_NAME on each, which the gate reads when no
+        # --event-name flag is passed: a push to main skips only
+        # the pre-merge stale_base check, pull_request runs keep
+        # it, sync exemption included. (The shipped workflow
+        # passes no flag; the CLI env fallback is covered by
+        # test_push_sync_merge_skips_only_stale_base.)
+        self.assertIn("pull_request:", wf)
+        self.assertIn("push:", wf)
+        self.assertIn("branches: [main]", wf)
 
 
 if __name__ == "__main__":

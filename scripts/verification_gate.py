@@ -102,8 +102,9 @@ status check. Stdlib only, no network, deterministic.
                       check still runs against that base; on
                       pull_request stale_base blocks exactly as
                       above, sync exemption included. The event
-                      name is runner-supplied (--event-name from
-                      the workflow, else GITHUB_EVENT_NAME); a PR
+                      name is runner-supplied (GITHUB_EVENT_NAME,
+                      or --event-name when a workflow passes
+                      github.event_name explicitly); a PR
                       label or sync flag never manufactures a skip,
                       and any event other than exact "push" is
                       judged, never skipped.
