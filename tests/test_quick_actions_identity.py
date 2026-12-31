@@ -11,7 +11,7 @@ MULTIPLAYER = (ROOT / "app/static/multiplayer.html").read_text(encoding="utf-8")
 
 ACTIONS = [
     "start-all-farms", "stop-all-farms", "open-multiplayer",
-    "scan-pc-emulators", "sync-ant-legion-apk",
+    "scan-pc-emulators",
     "switch-accountmaster", "switch-ant-meta",
     "switch-monkeybot", "switch-multiplayer",
 ]
@@ -46,6 +46,10 @@ class QuickActionsIdentityTests(unittest.TestCase):
         # What's New has exactly one entry per universe surface
         # (Beard 2026-12-25): MonkeyBot's top-bar pill (no Quick Actions
         # duplicate), MultiPlayer's single Quick Actions entry.
+        # Extract Local is gone from MonkeyBot Home (Beard 2026-12-27,
+        # What's New: official store only). MultiPlayer's copy sits in
+        # multiplayer.html and is sequenced behind #311, not asserted here.
+        self.assertNotIn('data-quick-action="sync-ant-legion-apk"', INDEX)
         self.assertNotIn('data-quick-action="open-whats-new"', INDEX)
         self.assertEqual(INDEX.count('id="whatsNewButton"'), 1)
         self.assertEqual(

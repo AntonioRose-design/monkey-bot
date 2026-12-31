@@ -300,10 +300,10 @@ main{padding:13px;width:100%;max-width:none;margin:0 auto;height:auto;min-height
 #loginGate button{width:100%;margin-top:7px}
 .empty{padding:17px 12px;color:var(--muted);font-size:10px;text-align:center;border:1px dashed #384252;border-radius:8px}
 html body .hidden.hidden,#betaAccessForm.hidden,#appShell.hidden,#rulesPane.hidden,#whatsNewModal.hidden,#remoteRelayModal.hidden,#remoteRelayBundleWrap.hidden,#loginGate.hidden{display:none}
-@media(max-width:1500px){.topbar{padding:6px 12px;gap:10px}.brand p{display:none}.brand h1{font-size:15px;white-space:nowrap}.top-actions{gap:6px;flex-wrap:nowrap}.top-actions button{padding:6px 8px;font-size:11px;white-space:nowrap}.top-actions .status-pill,.top-actions #membershipBadge,.top-actions #createLinuxShortcut{display:none}}
+@media(max-width:1500px){.topbar{padding:6px 12px;gap:10px}.brand p{display:none}.brand h1{font-size:15px;white-space:nowrap}.top-actions{gap:6px;flex-wrap:nowrap}.top-actions button{padding:6px 8px;font-size:11px;white-space:nowrap}.top-actions .status-pill,.top-actions #createLinuxShortcut{display:none}}
 @media(max-width:1330px){.deck{grid-template-columns:minmax(245px,285px) minmax(430px,1fr);grid-template-rows:auto auto}.column.right{grid-column:1/-1;grid-template-columns:1fr 1fr}.column.right .panel:first-child{grid-row:span 2}}
 @media(max-width:900px){main{height:auto;min-height:calc(100dvh - 118px);overflow:visible}.deck{grid-template-columns:1fr;grid-template-rows:none;flex:none}.column{overflow:visible}.column.right{grid-column:auto;grid-template-columns:1fr 1fr}.fleet-list,.routine-list{max-height:none}}
-@media(max-width:600px){main{padding:7px 7px 20px}.topbar{padding:0 10px}.brand p{display:none}.top-actions .status-pill{display:none}.column.right{grid-template-columns:1fr}.rules-grid{grid-template-columns:1fr}.fleet-list{max-height:360px}}
+@media(max-width:600px){main{padding:7px 7px 20px}.topbar{padding:8px 10px;flex-wrap:wrap;gap:8px}.brand{flex:1 1 auto;min-width:0}.brand p{display:none}.top-actions{flex:1 1 100%;flex-wrap:wrap;justify-content:flex-end;gap:6px;min-width:0}.top-actions .status-pill{display:none}.top-actions button{padding:6px 8px;font-size:11px}.top-actions .tag{white-space:normal;overflow-wrap:anywhere}.column.right{grid-template-columns:1fr}.rules-grid{grid-template-columns:1fr}.fleet-list{max-height:360px}}
 .login-gate{max-width:520px;margin:clamp(28px,7vh,88px) auto;padding:28px;border:1px solid rgba(245,197,66,.28);border-radius:18px;background:radial-gradient(circle at 85% 0%,rgba(245,197,66,.14),transparent 38%),linear-gradient(145deg,#141a24,#080b11 72%);box-shadow:0 28px 90px rgba(0,0,0,.5)}
 .login-mark{display:flex;align-items:center;gap:12px;margin-bottom:24px}.login-mark .brandmark{width:48px;height:48px;font-size:22px}.login-mark strong{display:block;font-size:17px;letter-spacing:.08em;color:#f5c542}.login-mark small{color:#a5adbb;letter-spacing:.12em;text-transform:uppercase;font-size:9px}
 .login-gate h2{font-size:26px;line-height:1.15;margin:8px 0;color:#f8fafc}.login-gate p{font-size:12px;line-height:1.65;color:#a8b1c0}.login-gate .login-subtitle{margin:0 0 18px}
@@ -547,7 +547,7 @@ html body.universe-embed{padding-top:0}
 /* Simple Mode + onboarding (product front door) */
 #simpleModePanel{display:none;margin:0 0 14px}
 html body.simple-mode #simpleModePanel{display:block}
-html body.simple-mode #buildHash,html body.simple-mode #createLinuxShortcut,html body.simple-mode #monkeyEmulatorDrawer,html body.simple-mode #fleetCommandDrawer,html body.simple-mode #farmLedgerDrawer,html body.simple-mode .adb-connect-card,html body.simple-mode .event-intelligence-card,html body.simple-mode .intent-command-bar,html body.simple-mode .intent-plan-preview,html body.simple-mode .matrix-order-tools,html body.simple-mode .routine-options,html body.simple-mode .cooldown,html body.simple-mode .drag-handle,html body.simple-mode [data-record-routine],html body.simple-mode [data-order-top],html body.simple-mode [data-order-up],html body.simple-mode [data-order-down],html body.simple-mode .column.right>article:not(:first-child),html body.simple-mode #visualRecorderControls,html body.simple-mode .brain-meta-card,html body.simple-mode .harvest-row,html body.simple-mode .explore-status,html body.simple-mode #cloneSettingsSelected{display:none}
+html body.simple-mode #createLinuxShortcut,html body.simple-mode #monkeyEmulatorDrawer,html body.simple-mode #fleetCommandDrawer,html body.simple-mode #farmLedgerDrawer,html body.simple-mode .adb-connect-card,html body.simple-mode .event-intelligence-card,html body.simple-mode .intent-command-bar,html body.simple-mode .intent-plan-preview,html body.simple-mode .matrix-order-tools,html body.simple-mode .routine-options,html body.simple-mode .cooldown,html body.simple-mode .drag-handle,html body.simple-mode [data-record-routine],html body.simple-mode [data-order-top],html body.simple-mode [data-order-up],html body.simple-mode [data-order-down],html body.simple-mode .column.right>article:not(:first-child),html body.simple-mode #visualRecorderControls,html body.simple-mode .brain-meta-card,html body.simple-mode .harvest-row,html body.simple-mode .explore-status,html body.simple-mode #cloneSettingsSelected{display:none}
 html body.simple-mode .routine-card{padding:10px 12px}
 html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{display:none}
 .simple-hero{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
@@ -662,7 +662,6 @@ html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{di
   <button type="button" data-quick-action="stop-all-farms"><span class="qa-icon" aria-hidden="true">■</span><span class="qa-copy"><b>Stop All Farms</b><small>Stop the farms MonkeyBot is running</small></span></button>
   <button type="button" data-quick-action="open-multiplayer"><span class="qa-icon" aria-hidden="true">▦</span><span class="qa-copy"><b>Open Monkey MultiPlayer</b><small>Launch the native local multi-instance deck</small></span></button>
   <button type="button" data-quick-action="scan-pc-emulators"><span class="qa-icon" aria-hidden="true">◎</span><span class="qa-copy"><b>Scan PC Emulators</b><small>Find emulators already on this PC</small></span></button>
-  <button type="button" data-quick-action="sync-ant-legion-apk"><span class="qa-icon" aria-hidden="true">⇅</span><span class="qa-copy"><b>Sync Ant Legion APK</b><small>Copy the game from an emulator on this PC</small></span></button>
   
  </div>
  <div class="quick-actions-section">Universe Portal</div>
@@ -817,7 +816,6 @@ html body.simple-mode .rotation-controls,html body.simple-mode #queueSelected{di
    <p class="small qemu-help">QEMU is the free engine Monkey MultiPlayer runs on. Tap Install and approve the Windows permission prompt if it appears — it can take a few minutes. Nothing here is ready until the cards above say Detected / Verified.</p>
    <button type="button" id="provisionMonkeyEmuBase">2. Import / Fetch Android Disk Image</button>
    <button type="button" id="installMonkeyEmuApk">3. Load Ant Legion APK/XAPK</button>
-   <button type="button" id="extractLocalAntLegion">Extract From Local Emulator</button>
    <button type="button" id="checkAntLegionUpdate">Check / Update Now</button>
    <button type="button" class="primary" id="launchMonkeyEmu">▶ Launch Monkey MultiPlayer</button>
   </div>
@@ -1259,8 +1257,7 @@ async function runQuickAction(action){
   'stop-all-farms':'Stopping all eligible farm queues',
   'open-multiplayer':'Opening Monkey MultiPlayer',
   'auto-setup-emulator':'Starting Monkey MultiPlayer Auto-Setup',
-  'scan-pc-emulators':'Scanning local PC emulators',
-  'sync-ant-legion-apk':'Extracting the local Ant Legion APK'
+  'scan-pc-emulators':'Scanning local PC emulators'
  })[action]||'Running Quick Action';
  status.textContent=label+'…';
  try{
@@ -1280,10 +1277,6 @@ async function runQuickAction(action){
   }else if(action==='scan-pc-emulators'){
    const result=await api('/api/instances/discover',{method:'POST'});await refreshFleet();
    status.textContent='Discovery complete · '+(result.discovered||0)+' hosts · '+(result.running||0)+' running.';
-  }else if(action==='sync-ant-legion-apk'){
-   const result=await api('/api/monkey-emulator/extract-local-apk',{method:'POST',body:JSON.stringify({install:true})});
-   status.textContent=result.message||'Local Ant Legion APK extraction/install requested.';
-   await refreshMonkeyEmulator();
   }else if(action==='switch-accountmaster'){window.location.assign('https://ant-legion-multiverse.pages.dev/')}
   else if(action==='switch-ant-meta'){window.location.assign('https://ant-legion-multiverse.pages.dev/ant-meta/index.html')}
   else if(action==='switch-monkeybot'){window.open('http://localhost:8000/','_blank','noopener,noreferrer')}
@@ -1651,11 +1644,6 @@ function monkeyEmuUpdatePayload(){
  const versionCode=String(byId('monkeyEmuUpdateVersionCode').value||'').trim();
  if(versionCode)payload.update_version_code=Number(versionCode);
  return payload;
-}
-async function extractLocalAntLegion(){
- return runMonkeyEmuAction('extractLocalAntLegion','Extracting and installing Ant Legion',()=>api(
-  '/api/monkey-emulator/extract-local-apk',{method:'POST',body:JSON.stringify({install:true})}
- ));
 }
 async function checkAntLegionUpdate(){
  const payload=monkeyEmuUpdatePayload();payload.apply=true;payload.vision_check=true;
@@ -3620,7 +3608,6 @@ byId('createLinuxShortcut').addEventListener('click',async function(){
 byId('installMonkeyEmuQemu').addEventListener('click',installMonkeyEmuQemu);
  byId('provisionMonkeyEmuBase').addEventListener('click',provisionMonkeyEmuBase);
  byId('installMonkeyEmuApk').addEventListener('click',installMonkeyEmuApk);
-byId('extractLocalAntLegion').addEventListener('click',extractLocalAntLegion);
 byId('checkAntLegionUpdate').addEventListener('click',checkAntLegionUpdate);
 byId('monkeyEmuAutoUpdate').addEventListener('change',setAntLegionAutoUpdate);
 byId('launchMonkeyEmu').addEventListener('click',launchMonkeyEmu);

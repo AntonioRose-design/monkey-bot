@@ -94,6 +94,27 @@
           "viewport": "mobile"
         }
       ]
+    },
+    {
+      "base_ref": "8996f8aa15a30cbb87192ef731273bb019bb2057",
+      "files": [
+        "app/static/index.html",
+        "app/static/t-hero.css"
+      ],
+      "overlap": "pass",
+      "page": "MonkeyBot front door top bar",
+      "screenshots": [
+        {
+          "path": "qa/screenshots/front-door-desktop-1440.png",
+          "sha256": "0dc24f829a5271ee7d9584716a26bd675909cbb8bc714b92ce59f30f6eb952c0",
+          "viewport": "desktop"
+        },
+        {
+          "path": "qa/screenshots/front-door-mobile-390.png",
+          "sha256": "9a0c6af8466753c28806607be555cf0bfb9a1af0308bedd3dd5f2e3b5bdff862",
+          "viewport": "mobile"
+        }
+      ]
     }
   ],
   "version": 1
