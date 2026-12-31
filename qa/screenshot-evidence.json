@@ -74,6 +74,26 @@
           "viewport": "mobile"
         }
       ]
+    },
+    {
+      "base_ref": "d2883cdd25f43ffb525acc1e1b3e837298c8a5d6",
+      "files": [
+        "app/static/multiplayer.html"
+      ],
+      "overlap": "pass",
+      "page": "Monkey MultiPlayer account select + nest cards",
+      "screenshots": [
+        {
+          "path": "qa/screenshots/multiplayer-names-desktop-1440.png",
+          "sha256": "b92171b4fa0509d895eec2c52675f0311eaa3d0f36d119217ccc942f059a244a",
+          "viewport": "desktop"
+        },
+        {
+          "path": "qa/screenshots/multiplayer-names-mobile-390.png",
+          "sha256": "ce6727aa4b5f96bd47c5867211f9eedefe28c55710620db4543d096cd2452d85",
+          "viewport": "mobile"
+        }
+      ]
     }
   ],
   "version": 1
