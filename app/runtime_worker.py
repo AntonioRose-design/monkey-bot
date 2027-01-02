@@ -1184,6 +1184,15 @@ class DirectADBExecutor:
         }
         with self._telemetry_lock:
             self._telemetry_runs.setdefault(instance_id, []).append(context)
+        # A fence left by a quarantined run whose child never returned
+        # must not poison this run on the same instance.
+        try:
+            from .run_verdict import clear_stale_terminal_fence
+            clear_stale_terminal_fence(
+                instance_id, run_id=run_id,
+                started_monotonic=context["started_monotonic"])
+        except Exception:
+            pass
         safe_record_run_event(
             run_id, "run_started", step_name=identity["routine_key"],
             detail={"source": identity.get("source"),
@@ -1363,11 +1372,10 @@ class DirectADBExecutor:
         try:
             from .run_verdict import consume_terminal_timeout
             _terminal = consume_terminal_timeout(
-                instance_id, started_monotonic=_started_monotonic)
+                instance_id, started_monotonic=_started_monotonic,
+                run_id=context.get("run_id"))
         except Exception:
             _terminal = None
-        _terminal_claimed = bool(
-            _terminal and _terminal.get("verdict_claimed"))
         if _terminal:
             metadata["terminal_timeout"] = True
             metadata["terminal_timeout_reason"] = _terminal.get("reason")
@@ -1396,8 +1404,20 @@ class DirectADBExecutor:
                     metadata["screenshot_sha256"] = _digest
             except Exception:
                 pass
+        elif metadata.get("screenshot"):
+            # A preexisting screenshot name is hashed from its saved
+            # bytes; a missing file or digest downgrades to unknown
+            # instead of captured with a None or stale sha256.
+            try:
+                from .run_verdict import hash_screenshot_file
+                metadata["screenshot_sha256"] = hash_screenshot_file(
+                    metadata.get("screenshot"))
+            except Exception:
+                metadata["screenshot_sha256"] = None
         metadata["screenshot_state"] = (
             "captured" if metadata.get("screenshot")
+            and metadata.get("screenshot_sha256")
+            else "unknown_unhashed" if metadata.get("screenshot")
             else "unknown_no_frame")
         try:
             from .run_verdict import build_verdict, clear_heartbeat, emit_verdict, heartbeat
@@ -1417,12 +1437,18 @@ class DirectADBExecutor:
             metadata["verdict"] = verdict
             metadata["screenshot"] = verdict.get("screenshot")
             metadata["screenshot_state"] = verdict.get("screenshot_state")
-            # Exactly one terminal verdict: if the watchdog already
-            # emitted at quarantine time, this late finish suppresses
-            # its duplicate and cannot overwrite the timeout row
-            # (finish only closes a still-running row).
-            if not _terminal_claimed:
-                emit_verdict(verdict)
+            metadata["screenshot_sha256"] = verdict.get(
+                "screenshot_sha256")
+            # Exactly one terminal verdict, atomically: suppression
+            # keys on the durable emitted marker, never on a bare
+            # claim, so a watchdog emit that raised cannot leave this
+            # run with zero verdicts. If the watchdog already emitted
+            # at quarantine time, this late finish suppresses its
+            # duplicate and cannot overwrite the timeout row (finish
+            # only closes a still-running row).
+            from .run_verdict import emit_verdict_once
+            emit_verdict_once(instance_id, context.get("run_id"),
+                              verdict, emit_fn=emit_verdict)
             clear_heartbeat(instance_id)
         except Exception:
             _finalize_chain()
@@ -1438,49 +1464,74 @@ class DirectADBExecutor:
                                        duration_ms: int) -> bool:
         """Watchdog terminal verdict, emitted once at quarantine time.
 
-        Fence first, claim the single emit, persist the terminal
-        screenshot from the freshest frame, and finish the run row as
-        timeout so the streak resets even if the child thread never
-        returns. The child's late finish is then fenced: it cannot
-        PASS, re-emit, or overwrite the timeout row. Delivery follows
-        the verdict outbox (enrolled only; otherwise honest
+        Fence first, auto label from the freshest frame, persist the
+        terminal screenshot, build the verdict, and only then claim
+        inside the atomic emit: an exception before or during the
+        emit releases the claim, so the late child can still emit
+        exactly once instead of the run ending with zero verdicts.
+        The run row finishes as timeout so the streak resets even if
+        the child thread never returns, and the auto label screenshot
+        and label id are linked into the same metadata before emit,
+        so the label exists even when the child never comes back.
+        The child's late finish is then fenced: it cannot PASS,
+        re-emit, or overwrite the timeout row. Delivery follows the
+        verdict outbox (enrolled only; otherwise honest
         not_configured). No active context: no claim, the child emits.
         """
         try:
             from .run_verdict import (
-                build_verdict, claim_terminal_verdict, emit_verdict,
+                build_verdict, emit_verdict, emit_verdict_once,
                 heartbeat, mark_terminal_timeout,
-                save_terminal_screenshot)
-            mark_terminal_timeout(instance_id, label)
+                save_terminal_screenshot, terminal_verdict_emitted)
             context = self._active_telemetry_context(instance_id)
+            mark_terminal_timeout(
+                instance_id, label,
+                run_id=context.get("run_id") if context else None)
             if not context:
                 return False
-            if not claim_terminal_verdict(instance_id):
+            if terminal_verdict_emitted(instance_id,
+                                         context.get("run_id")):
                 return False
+            identity = context.get("identity") or {}
+            error = f"[{label}] terminal timeout; slot quarantined."
+            auto_label = self._auto_label_failure(
+                {"routine_key": routine_key,
+                 "id": identity.get("task_id")},
+                {"id": instance_id}, error, label, "transient")
             frame = (getattr(self, "_last_inspections", {}) or {}).get(
                 str(instance_id)) or {}
             shot, digest = save_terminal_screenshot(
                 context.get("run_id"),
                 frame.get("image") if isinstance(frame, dict) else None)
             metadata = {"screenshot": shot, "screenshot_sha256": digest,
-                        "screenshot_state": ("captured" if shot
+                        "screenshot_state": ("captured" if shot and digest
                                              else "unknown_no_frame"),
                         "label": label, "quarantined": True,
                         "terminal_timeout": True,
-                        "terminal_timeout_reason": label}
+                        "terminal_timeout_reason": label,
+                        "auto_failure_screenshot":
+                            (auto_label or {}).get("screenshot"),
+                        "auto_failure_label":
+                            (auto_label or {}).get("id")}
             verdict = build_verdict(
                 run_id=context.get("run_id"), routine_key=routine_key,
                 instance_id=instance_id, outcome="timeout", label=label,
                 duration_ms=duration_ms, result=metadata,
                 screenshot_path=shot,
                 last_step=(heartbeat(instance_id) or {}).get("step"))
+            verdict["auto_failure_screenshot"] = metadata[
+                "auto_failure_screenshot"]
+            verdict["auto_failure_label"] = metadata[
+                "auto_failure_label"]
             metadata["verdict"] = verdict
-            emit_verdict(verdict)
+            if not emit_verdict_once(instance_id, context.get("run_id"),
+                                     verdict, emit_fn=emit_verdict):
+                return False
             safe_finish_routine_run(
                 context.get("run_id"), "timeout",
                 duration_ms=duration_ms, metadata=metadata,
                 failure_code=label, failure_class="transient",
-                error=f"[{label}] terminal timeout; slot quarantined.")
+                error=error)
             return True
         except Exception:
             log.debug("Terminal timeout verdict skipped", exc_info=True)
@@ -10570,7 +10621,7 @@ class DirectADBExecutor:
                 expected = f"{routine_key} completes with verified outcome evidence."
             record = auto_label_failure_frame(
                 routine=routine_key, scene=scene, expected=expected,
-                failure_code=failure_code or "unknown",
+                failure_code=failure_code or "unclassified_routine_failure",
                 failure_class=failure_class, error=str(error or ""),
                 instance_id=instance_id,
                 task_id=str(task.get("id") or ""),
@@ -10650,13 +10701,15 @@ class DirectADBExecutor:
                             "failure_code": failure_code_for(
                                 str(exc), failure_class)},
                 )
+            _code = failure_code_for(str(exc), failure_class)
+            if _code == "unknown":
+                _code = "unclassified_routine_failure"
             _label = self._auto_label_failure(
-                task, instance, str(exc),
-                failure_code_for(str(exc), failure_class), failure_class)
+                task, instance, str(exc), _code, failure_class)
             self._finish_telemetry_run(
                 context, outcome_for_failure(str(exc), failure_class),
                 failure_class=failure_class,
-                failure_code=failure_code_for(str(exc), failure_class),
+                failure_code=_code,
                 error=str(exc),
                 metadata={
                     "auto_failure_screenshot":

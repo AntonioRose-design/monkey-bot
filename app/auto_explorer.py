@@ -1237,6 +1237,69 @@ def alliance_tech_attempts(
     return int(match.group(1)), int(match.group(2))
 
 
+_HUB_TILE_LABELS = {
+    "alliance war", "alliance help", "gift level", "alliance territory",
+    "alliance treasury", "alliance event", "alliance member",
+    "alliance shop", "alliance mail", "applications", "member log",
+}
+
+
+def _exact_label_regions(regions, label: str) -> list[dict[str, Any]]:
+    """Regions whose whole label is exactly this text, with geometry."""
+    found = []
+    for item in regions or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("label") or "").strip().casefold() != label:
+            continue
+        try:
+            left = float(item.get("left"))
+            top = float(item.get("top"))
+            width = float(item.get("width"))
+            height = float(item.get("height"))
+        except (TypeError, ValueError):
+            continue
+        if width <= 0 or height <= 0:
+            continue
+        found.append({"left": left, "top": top, "width": width,
+                      "height": height,
+                      "cx": left + width / 2, "cy": top + height / 2})
+    return found
+
+
+def _same_row_band(first: dict, second: dict) -> bool:
+    """Two regions sit on one tab/cost row, side by side."""
+    tolerance = max(80.0, first["height"], second["height"])
+    return (abs(first["cy"] - second["cy"]) <= tolerance
+            and abs(first["cx"] - second["cx"]) > 40.0)
+
+
+def _diagnostic_tech_geometry(regions) -> bool:
+    """Geometry proof for the diagnostic Alliance Tech anchor set.
+
+    Exact standalone regions only: Alliance Tech title, War and
+    Construction tabs on one row, Food and Water costs on one row,
+    and zero Alliance hub tiles. Text without region geometry, a
+    hub frame, or words scattered across the frame never prove.
+    """
+    labels = {str(item.get("label") or "").strip().casefold()
+              for item in regions or [] if isinstance(item, dict)}
+    if labels & _HUB_TILE_LABELS:
+        return False
+    titles = _exact_label_regions(regions, "alliance tech")
+    wars = _exact_label_regions(regions, "war")
+    constructions = _exact_label_regions(regions, "construction")
+    foods = _exact_label_regions(regions, "food")
+    waters = _exact_label_regions(regions, "water")
+    if not (titles and wars and constructions and foods and waters):
+        return False
+    tabs = any(_same_row_band(war, construction)
+               for war in wars for construction in constructions)
+    costs = any(_same_row_band(food, water)
+                for food in foods for water in waters)
+    return bool(tabs and costs)
+
+
 def alliance_tech_screen_proof(
     text: str, regions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -1272,20 +1335,25 @@ def alliance_tech_screen_proof(
     # Water with no Recommended or Donate label, and destination proof
     # failed on title alone. War+Construction are the tech category
     # tabs and Food+Water the paired resource costs. The set proves
-    # only as a set: a hub frame can carry the Alliance Tech tile plus
-    # a Food/Water resource bar, so title plus one pair is never
-    # enough. Donating still needs its own exact safe Donate control
-    # and outcome evidence; this only proves the destination.
-    if re.search(r"\bwar\b", haystack) \
-            and re.search(r"\bconstruction\b", haystack):
+    # only as a set, and only with region geometry: exact standalone
+    # War and Construction tab regions on one row band, exact Food
+    # and Water regions on one row band, an exact Alliance Tech title
+    # region, and no Alliance hub tiles on the frame. Loose words in
+    # one haystack never prove it: the hub carries an Alliance Tech
+    # tile, an Alliance War tile, a Food/Water resource bar, and a
+    # stray Construction word from a drawer or chat line would
+    # otherwise fake the destination. Donating still needs its own
+    # exact safe Donate control and outcome evidence; this only
+    # proves the destination.
+    if _diagnostic_tech_geometry(regions):
         evidences.append("tech_category_tabs")
-    if re.search(r"\bfood\b", haystack) \
-            and re.search(r"\bwater\b", haystack):
         evidences.append("tech_resource_pair")
-    diagnostic_set = {"tech_category_tabs", "tech_resource_pair"} \
-        <= set(evidences)
+        evidences.append("diagnostic_geometry")
+    diagnostic_set = {"tech_category_tabs", "tech_resource_pair",
+                      "diagnostic_geometry"} <= set(evidences)
     classic = [e for e in evidences if e not in (
-        "alliance_tech_title", "tech_category_tabs", "tech_resource_pair")]
+        "alliance_tech_title", "tech_category_tabs", "tech_resource_pair",
+        "diagnostic_geometry")]
     return {
         "proven": "alliance_tech_title" in evidences
         and bool(classic or diagnostic_set),

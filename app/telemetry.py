@@ -321,7 +321,9 @@ def failure_code_for(error: Any, failure_class: str | None = None) -> str:
         return "safety_block"
     if failure_class == "permanent":
         return "permanent_failure"
-    return "unknown"
+    # Never "unknown": an unmapped failure still gets a deterministic
+    # named code the verdict and auto label can be fixed from.
+    return "unclassified_routine_failure"
 
 
 def outcome_for_failure(error: Any, failure_class: str | None) -> str:
