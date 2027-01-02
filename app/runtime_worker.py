@@ -10722,14 +10722,14 @@ class DirectADBExecutor:
             error = str(result.get("reason") or "Routine reported failure without a reason.")
             failure_class = classify_failure(error)
             code = failure_code_for(error, failure_class)
+            if code in ("unknown", "unclassified_routine_failure"):
+                code = "routine_reported_failure"
             _label = self._auto_label_failure(
-                task, instance, error,
-                code if code != "unknown" else "routine_reported_failure",
-                failure_class)
+                task, instance, error, code, failure_class)
             self._finish_telemetry_run(
                 context, outcome_for_failure(error, failure_class),
                 failure_class=failure_class,
-                failure_code=code if code != "unknown" else "routine_reported_failure",
+                failure_code=code,
                 error=error,
                 metadata={"executor": result.get("executor"),
                           "label": result.get("label"),
