@@ -385,5 +385,23 @@ class CharacterOCRTests(unittest.TestCase):
             self.assertEqual(tap.call_args_list[2].args[4], "Manage Char.")
 
 
+class SwitchDialogExactIdentityTests(unittest.TestCase):
+    def test_exact_name_with_switch_prompt_proves(self):
+        frame = {"text": "Switch to OzBeardfarm1 ? Switch Confirm"}
+        self.assertTrue(CharacterSwitcher._dialog_proves_exact_name(frame, "OzBeardfarm1"))
+
+    def test_near_names_do_not_prove(self):
+        for text in (
+            "Switch to OzBeardfarm10 ? Switch",
+            "Switch to OzBeardfarm1Y ? Switch",
+            "Switch to xOzBeardfarm1 ? Switch",
+            "Switch to ozbeardfarm1 ? Switch",
+            "Switch to OzBeardfarm1_2 ? Switch",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(CharacterSwitcher._dialog_proves_exact_name(
+                    {"text": text}, "OzBeardfarm1"))
+
+
 if __name__ == "__main__":
     unittest.main()
