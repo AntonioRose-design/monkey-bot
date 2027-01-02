@@ -471,6 +471,12 @@ def record_routine_tap(routine_id: str, payload: RoutineRecordingTap):
     routine_id = canonical_routine_key(routine_id)
     if routine_id not in CATALOG:
         raise HTTPException(404, "Unknown routine slot.")
+    from .visual_routine_recorder import PROTECTED_RECORDING_ROUTINES
+    if routine_id in PROTECTED_RECORDING_ROUTINES:
+        raise HTTPException(
+            403, "Recording blocked: this routine is protected from "
+            "unattended visual recording and replay by its "
+            "confirmation/inventory-only policy.")
     if any(item is None for item in (_capture_instance, _screen_from_bytes, _ocr_scan)):
         raise HTTPException(503, "Live ADB capture/OCR is unavailable.")
     from .universal_game_signals import detect_notification_badges, detect_action_buttons

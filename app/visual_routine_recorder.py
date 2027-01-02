@@ -22,6 +22,20 @@ DATA_FILE = ROOT / "data" / "recorded_routines.json"
 TEMPLATE_DIR = ROOT / "data" / "routine_templates"
 _LOCK = RLock()
 
+# Routines that must never be recorded or replayed unattended (Beard
+# 2027-01-02): shield is inventory-only, and host_rally, join_rally,
+# hunt_predator, arena, dark_cavern, and in_game_quiz are explicit
+# human-confirmation workflows. A saved recording would preempt the
+# guarded routine body and could earn proof credit from tap steps
+# alone. Every name here is a real CATALOG key; dead aliases such as
+# "rally" or "hunt" protect nothing and must never return. The card,
+# the recording API, replay, and run_verdict mirror this set, and the
+# gate tests assert all copies stay identical.
+PROTECTED_RECORDING_ROUTINES = frozenset({
+    "shield", "host_rally", "join_rally", "hunt_predator",
+    "arena", "dark_cavern", "in_game_quiz",
+})
+
 
 def _safe_id(value: str) -> str:
     result = re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(value or "")).strip("._")
@@ -85,6 +99,11 @@ def append_step(routine_id: str, image_before: Any, image_after: Any,
                 x: int, y: int, *, action_type: str = "tap", wait_ms: int = 900,
                 signal_evidence: dict | None = None) -> dict:
     key = _safe_id(routine_id)
+    if key in PROTECTED_RECORDING_ROUTINES:
+        raise ValueError(
+            "Recording blocked: this routine is protected from "
+            "unattended visual recording and replay by its "
+            "confirmation/inventory-only policy.")
     before, after = _frame(image_before), _frame(image_after)
     h, w = before.shape[:2]
     px, py = max(0, min(w-1, int(x))), max(0, min(h-1, int(y)))

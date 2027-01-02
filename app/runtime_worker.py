@@ -555,6 +555,34 @@ def already_done_noop_result(routine_key: str, scene: str, options: dict) -> dic
     }
 
 
+# Saved-recording replay never runs for protected confirmation
+# routines (their guarded body runs instead; a stored recording must
+# not disable shield) nor for dedicated-executor routines whose
+# result would discard the recording after its taps already executed
+# (scan/switch/alliance). Mail, alliance support, auto shield, and
+# daily login return before the recording call in dispatch.
+RECORDING_REPLAY_SKIP_ROUTINES = frozenset({
+    "shield", "host_rally", "join_rally", "hunt_predator",
+    "arena", "dark_cavern", "in_game_quiz",
+    "scan_characters", "switch_characters",
+    "alliance_hub", "alliance_tasks",
+})
+
+
+def recording_replay_allowed(routine_key: str) -> bool:
+    return canonical_routine_key(routine_key) not in \
+        RECORDING_REPLAY_SKIP_ROUTINES
+
+
+# Tap-target OCR veto for replay: spend, march, combat, and confirm
+# tokens at the tap point or inside the hit button box block the step.
+REPLAY_FORBIDDEN_TARGET_RE = re.compile(
+    r"\b(?:buy|purchase|top[ -]?up|recharge|diamond|gem|rally|march|"
+    r"hunt|attack|join|dispatch|gather|deposit|exchange|transport|"
+    r"confirm|challenge|fight|upgrade|hatch|execute|trade|loot)"
+    r"\b|[$€£¥]", re.I)
+
+
 def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") -> list[tuple[str, ...]] | None:
     # Stateful navigation routines use their dedicated OCR-first executors below.
     if routine_key in {"arena", "daily_quest", "beast_den", "switch_characters"}:
@@ -604,8 +632,9 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
         return [(f"Level {level}",), ("Gather", "March")]
     if routine_key == "showdown_sweep":
         return [("Sweep",)] if re.search(r"quest", screen_text, re.IGNORECASE) else None
-    # Dark Cavern, quiz, rallies, arena and exploratory combat remain explicit
-    # human-confirmation workflows. No autonomous confirmation or guessed taps.
+    # No generic plan: rallies and hunt have no autonomous body, and
+    # arena, dark_cavern, and quiz run only through their dedicated
+    # guarded executors. Saved recordings never substitute for either.
     return None
 
 
@@ -9609,14 +9638,15 @@ class DirectADBExecutor:
     def _execute_saved_visual_recording(self, task: dict, instance: dict, adb_path: str,
                                         adb_serial: str, stop_event=None) -> dict | None:
         """Replay a saved visual chain before routine-specific heuristics; fail closed."""
-        from .visual_routine_recorder import get_recording, match_step
+        from .visual_routine_recorder import (
+            PROTECTED_RECORDING_ROUTINES, get_recording, match_step)
         from .universal_game_signals import detect_action_buttons
-        routine_key = str(task.get("routine_key") or "")
+        routine_key = canonical_routine_key(task.get("routine_key"))
         recording = get_recording(routine_key)
         steps = (recording or {}).get("steps") or []
         if not steps:
             return None
-        if routine_key in {"shield", "rally", "hunt"}:
+        if routine_key in PROTECTED_RECORDING_ROUTINES:
             return {"success": False, "executor": "saved_visual_recording",
                     "reason": "This routine is protected from unattended visual replay by its existing confirmation/inventory-only policy.",
                     "completed_steps": 0, "taps": []}
@@ -9650,10 +9680,21 @@ class DirectADBExecutor:
                         "completed_steps": len(taps), "taps": taps}
             # OCR evidence is scoped to the actual hit box; unrelated modal headlines
             # do not veto a free button, but purchase terms at the tap target do.
+            def _region_hit(r):
+                left, top = float(r.get("left", -1)), float(r.get("top", -1))
+                right = left + float(r.get("width", 0))
+                bottom = top + float(r.get("height", 0))
+                if left <= x <= right and top <= y <= bottom:
+                    return True
+                # A cost/confirm label inside the hit button box but
+                # outside the exact tap point still vetoes the step.
+                return any(
+                    left < b["left"] + b["width"] and right > b["left"]
+                    and top < b["top"] + b["height"] and bottom > b["top"]
+                    for b in hit_buttons)
             target_regions = [r for r in (before.get("regions") or [])
-                              if float(r.get("left", -1)) <= x <= float(r.get("left", -1)) + float(r.get("width", 0))
-                              and float(r.get("top", -1)) <= y <= float(r.get("top", -1)) + float(r.get("height", 0))]
-            forbidden = re.compile(r"\b(?:buy|purchase|top[ -]?up|recharge|diamond|gem|rally|march)\b|[$€£¥]", re.I)
+                              if _region_hit(r)]
+            forbidden = REPLAY_FORBIDDEN_TARGET_RE
             if any(forbidden.search(str(r.get("label") or "")) for r in target_regions):
                 return {"success": False, "executor": "saved_visual_recording",
                         "reason": f"Step {index} target OCR contains a protected action or cost token.",
@@ -10516,21 +10557,18 @@ class DirectADBExecutor:
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Routine startup ready in {int((self._clock() - _startup_t0) * 1000)} ms "
             "(ADB resolve + screen check) before routine body.")
-        recorded_result = self._execute_saved_visual_recording(
-            task, instance, adb_path, adb_serial, stop_event,
-        )
-        if recorded_result is not None and routine_key not in {
-                "scan_characters", "switch_characters",
-                "alliance_hub", "alliance_tasks"}:
+        # No recording taps execute for protected or dedicated-executor
+        # routines: the guarded body below is the only path, and a
+        # stored recording can never disable shield.
+        recorded_result = (
+            self._execute_saved_visual_recording(
+                task, instance, adb_path, adb_serial, stop_event,
+            ) if recording_replay_allowed(routine_key) else None)
+        if recorded_result is not None:
             record_execution_log(instance_id, CATALOG[routine_key][0],
                 "SUCCESS" if recorded_result.get("success") else "WARN",
                 "Saved visual recording: " + str(recorded_result.get("reason") or
                 f"{recorded_result.get('completed_steps', 0)} verified steps completed.")[:260])
-            return recorded_result
-        if recorded_result is not None and not recorded_result.get("success") \
-                and routine_key not in {"alliance_hub", "alliance_tasks"}:
-            record_execution_log(instance_id, CATALOG[routine_key][0], "WARN",
-                "Saved Scan Characters recording stopped safely: " + str(recorded_result.get("reason") or "recording failed")[:240])
             return recorded_result
         if routine_key == "scan_characters":
             return self._execute_scan_characters(instance_id, adb_path, adb_serial, stop_event)
