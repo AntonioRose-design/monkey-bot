@@ -30,7 +30,7 @@ class BaseRoutineStateMachine:
         self.failure_dir=Path(failure_dir); self.scene_key=str(scene_key); self.freeze_reset=freeze_reset
         self.ocr_callback=ocr; self.template_names=tuple(template_names); self.yolo_detector=yolo_detector
         self.paid_tap_allowlist={str(x).casefold().strip() for x in paid_tap_allowlist}
-        self.last_frame=None; self.logs=deque((str(x) for x in logs),maxlen=15); self.state="ready"; self.step=0
+        self.last_frame=None; self._last_frame_at=None; self.logs=deque((str(x) for x in logs),maxlen=15); self.state="ready"; self.step=0
         self.stop_event=stop_event; self._clock=clock or time.monotonic; self._sleep=sleeper or time.sleep
         self.event_callback=event_callback; self.deadline_context=deadline_context
 
@@ -45,14 +45,27 @@ class BaseRoutineStateMachine:
             self.deadline_context.check(where)
         elif self.stop_event is not None and self.stop_event.is_set():
             raise RuntimeError("Direct execution stopped by operator.")
-    def _frame(self):
+    def invalidate_frame(self):
+        # A tap/swipe/back changed the scene: the held frame may no
+        # longer authorize or dimension the next action.
+        self._last_frame_at=None
+
+    def _frame(self,fresh=False):
         self._check_deadline("capture")
+        # Frame reuse: a <=0.6s frame with no tap since serves repeat
+        # reads (dimensions, anchors) without a recapture. Every tap
+        # invalidates and waits poll fresh, so reuse never authorizes
+        # an action from a pre-tap frame.
+        if (not fresh and self.last_frame is not None
+                and self._last_frame_at is not None
+                and self._clock()-self._last_frame_at<=0.6):
+            return self.last_frame
         frame=self.capture()
         if not isinstance(frame,Image.Image): raise TypeError("capture() must return a PIL.Image.Image")
-        self.last_frame=frame; return frame
+        self.last_frame=frame; self._last_frame_at=self._clock(); return frame
 
     def _text_regions(self):
-        self._frame()
+        self._frame(fresh=True)
         regions=self.inspect_callback() if self.inspect_callback else []
         text=" ".join(str(r.get("label") or r.get("text") or "") for r in regions or [])
         return text,regions or []
@@ -145,9 +158,17 @@ class BaseRoutineStateMachine:
     def tap_normalized(self,x_norm,y_norm,label,*,ocr_text="",paid_whitelisted=False):
         self._check_deadline("tap")
         self._guard_target(label,ocr_text=ocr_text,paid_whitelisted=paid_whitelisted)
-        frame=self._frame(); x,y=float(x_norm),float(y_norm)
+        # Dimensions come from the held frame only while it is no
+        # older than 0.6s; after expiry or invalidation a fresh
+        # capture is required, never stale size.
+        frame=(self.last_frame if self.last_frame is not None
+               and self._last_frame_at is not None
+               and self._clock()-self._last_frame_at<=0.6
+               else self._frame())
+        x,y=float(x_norm),float(y_norm)
         if not(0<=x<=1 and 0<=y<=1): raise ValueError("Normalized tap coordinates must be within 0..1.")
         result=self.tap_callback(round(x*(frame.width-1)),round(y*(frame.height-1)),str(label))
+        self.invalidate_frame()
         self.log(f"tap: {label}"); return result
 
     def tap_ocr_target(self,terms,*,blocklist=(),y_range=(0.,1.),x_range=(0.,1.),minimum_confidence=65.):
@@ -175,14 +196,14 @@ class BaseRoutineStateMachine:
         if any(not 0<=float(v)<=1 for v in values): raise ValueError("Normalized swipe coordinates must be within 0..1.")
         frame=self._frame()
         points=tuple(round(float(v)*((frame.width if i%2==0 else frame.height)-1)) for i,v in enumerate(values))
-        result=self.swipe_callback(*points,duration_ms=int(duration_ms)); self.log(f"swipe: {label}"); return result
+        result=self.swipe_callback(*points,duration_ms=int(duration_ms)); self.invalidate_frame(); self.log(f"swipe: {label}"); return result
 
     def press_in_game_back_to(self,predicate,max_presses=3):
         if not self.press_back_callback: raise RuntimeError("No in-game back-arrow callback is configured.")
         for _ in range(max(0,min(3,int(max_presses)))):
             self._check_deadline("back")
             if predicate(): return True
-            self.press_back_callback(.075,.042); self._suppress_static_menu_freeze(); self.log("pressed in-game back arrow")
+            self.press_back_callback(.075,.042); self.invalidate_frame(); self._suppress_static_menu_freeze(); self.log("pressed in-game back arrow")
         return bool(predicate())
 
     def dismiss_reward_popup(self):

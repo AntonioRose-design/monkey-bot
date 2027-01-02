@@ -37,10 +37,11 @@ def _donate_tech(machine, options):
                 "the Alliance Tech tile was not OCR-confirmed (expected "
                 f"Alliance Tech tile; observed {_observed(text, regions)}). "
                 "No blind tap was issued.")
-    machine.wait_until(
+    # Reuse the wait result; recapturing here paid a full frame for
+    # evidence the wait already proved (or timed out holding).
+    text, regions = machine.wait_until(
         lambda text, regions: alliance_tech_screen_proof(text, regions)["proven"],
         timeout=4.0, description="Alliance Tech screen", raise_on_timeout=False)
-    text, regions = frame_text(machine)
     proof = alliance_tech_screen_proof(text, regions)
     if not proof["proven"]:
         raise RuntimeError(
@@ -51,11 +52,10 @@ def _donate_tech(machine, options):
             "Donation was not attempted.")
     if alliance_tech_donate_region(regions) is None and not alliance_tech_already_done(text, regions):
         tap_label(machine, ("Recommended", "HOT"), min_conf=45)
-        machine.wait_until(
+        text, regions = machine.wait_until(
             lambda t, r: alliance_tech_screen_proof(t, r)["proven"],
             timeout=3.0, description="Alliance Tech Recommended tab",
             raise_on_timeout=False)
-        text, regions = frame_text(machine)
         if not alliance_tech_screen_proof(text, regions)["proven"]:
             raise RuntimeError(
                 "[alliance_tech_destination_unverified] Recommended/HOT tap "
@@ -87,11 +87,10 @@ def _donate_tech(machine, options):
             (x + w / 2) / machine.last_frame.width,
             (y + h / 2) / machine.last_frame.height,
             str(region.get("label") or "Donate"), ocr_text=text)
-        machine.wait_until(
+        text, regions = machine.wait_until(
             lambda t, r: alliance_tech_donation_outcome(before, t, r)["proven"],
             timeout=3.0, description="Alliance Tech donation outcome",
             raise_on_timeout=False)
-        text, regions = frame_text(machine)
         if re.search(r"not enough|insufficient|lack of|no resources",
                      text, re.I):
             raise RuntimeError(
@@ -137,6 +136,8 @@ def run(machine, options=None):
         # this does not land where the tile is visible.
         if machine.press_back_callback:
             machine.press_back_callback(.075, .042)
+            if hasattr(machine, "invalidate_frame"):
+                machine.invalidate_frame()
             machine.wait_until(
                 lambda text, regions: "alliance tech" in text.casefold(),
                 timeout=3.0, description="Alliance hub after Help",
