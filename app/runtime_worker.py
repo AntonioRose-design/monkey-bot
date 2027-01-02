@@ -2946,7 +2946,7 @@ class DirectADBExecutor:
 
     def _wait_destination(self, instance_id, adb_path, adb_serial,
                             current, predicate, *, timeout=4.0,
-                            description="destination", stop_event=None):
+                            description="destination", stop_event=None, fresh_first=False):
         """Cheap poll destination proof; return last frame on timeout.
 
         Alliance live 2027-01-02: destination unverified after one
@@ -2957,7 +2957,7 @@ class DirectADBExecutor:
         spend taps on an unproven destination.
         """
         try:
-            if current is not None and predicate(current):
+            if not fresh_first and current is not None and predicate(current):
                 return current
         except Exception:
             pass
@@ -2967,10 +2967,11 @@ class DirectADBExecutor:
             last["frame"] = frame
             return bool(predicate(frame))
         try:
-            return self._wait_for_condition(
+            result = self._wait_for_condition(
                 instance_id, adb_path, adb_serial, _pred,
                 timeout=timeout, stop_event=stop_event,
                 description=description)
+            return getattr(result, "inspection", result)
         except WaitTimeoutError:
             return last["frame"] if last["frame"] is not None else current
 
@@ -2989,7 +2990,7 @@ class DirectADBExecutor:
             result = wait_for_condition(
                 capture, predicate, timeout=timeout, stop_event=stop_event,
                 deadline=self._active_deadline(instance_id),
-                clock=self._clock, sleep=self._sleep, description=description,
+                clock=getattr(self, "_clock", time.monotonic), sleep=getattr(self, "_sleep", time.sleep), description=description,
             )
             self._record_timing_step(
                 instance_id, f"wait:{description}", _wait_started, "wait")
@@ -7033,9 +7034,11 @@ class DirectADBExecutor:
                 # once from the HUD or proceed on hub proof.
                 inspection = self._wait_destination(
                     instance_id, adb_path, adb_serial, inspection,
-                    lambda frame: _hub(frame)["proven"],
+                    lambda frame: _hub(frame)["proven"]
+                    or classify_recovery(frame)["screen"] in {
+                        "nest_hud", "alliance_member_login"},
                     timeout=3.0, description="alliance_hub_destination",
-                    stop_event=stop_event)
+                    stop_event=stop_event, fresh_first=True)
                 if _hub(inspection)["proven"]:
                     return inspection
                 if classify_recovery(inspection)["screen"] not in {
