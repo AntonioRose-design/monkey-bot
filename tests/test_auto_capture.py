@@ -390,6 +390,26 @@ class AutoCaptureTests(unittest.TestCase):
         self.assertEqual(out["delivery"]["state"], "sent")
         self.assertIsNone(heartbeat("oz"))
 
+    def test_capture_terminal_uses_run_verdict_emit_seam(self):
+        # Runtime tests patch app.run_verdict.emit_verdict; the
+        # single terminal path must resolve through that module at
+        # call time, not a stale imported reference.
+        captured = {}
+
+        def fake_emit(verdict, **kw):
+            captured.update(verdict)
+            return verdict
+
+        with mock.patch.object(rv, "emit_verdict", fake_emit):
+            out = capture_terminal(
+                run_id="run-12", routine_key="alliance_tasks",
+                instance_id="oz", outcome="success", label="ok",
+                duration_ms=500, result=dict(RESULT),
+                identity_evidence=OZ, root=self.tmp,
+                async_drain=False)
+        self.assertEqual(captured["run_id"], "run-12")
+        self.assertEqual(out["run_id"], "run-12")
+
     def test_capture_terminal_exception_still_clears_heartbeat(self):
         clear_heartbeat("oz")
         beat("oz", "final_step")

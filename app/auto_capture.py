@@ -8,14 +8,15 @@ finalize the evidence chain onto the built verdict in order, and
 heartbeat is always cleared in finally, even when build, the hook,
 or emit raises, so no stale beat carries into the next run. No
 manual endpoint, button, or extra step: emit auto-drains when a
-relay credential is enrolled.
+relay credential is enrolled. Calls resolve through the run_verdict
+module at call time, so the one production emit/build path stays
+the patchable seam it was before this module existed.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from .run_verdict import (
-    build_verdict, clear_heartbeat, emit_verdict, heartbeat)
+from . import run_verdict
 
 
 def capture_terminal(*, run_id, routine_key, instance_id, outcome,
@@ -26,16 +27,17 @@ def capture_terminal(*, run_id, routine_key, instance_id, outcome,
                      async_drain: bool = True) -> dict:
     result = dict(result or {})
     try:
-        verdict = build_verdict(
+        verdict = run_verdict.build_verdict(
             run_id=run_id, routine_key=routine_key,
             instance_id=instance_id, outcome=outcome, label=label,
             duration_ms=duration_ms, result=result,
             screenshot_path=screenshot_path, last_step=last_step,
-            heartbeat_supplied=heartbeat(instance_id),
+            heartbeat_supplied=run_verdict.heartbeat(instance_id),
             identity_evidence=identity_evidence)
         if before_emit is not None:
             before_emit(verdict)
-        return emit_verdict(verdict, root=root, opener=opener,
-                            async_drain=async_drain)
+        return run_verdict.emit_verdict(
+            verdict, root=root, opener=opener,
+            async_drain=async_drain)
     finally:
-        clear_heartbeat(instance_id)
+        run_verdict.clear_heartbeat(instance_id)
