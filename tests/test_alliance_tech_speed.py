@@ -333,6 +333,88 @@ class SpeedHarnessTests(unittest.TestCase):
         self.assertIn("inspect_total", timing)
 
 
+class FrameReuseTests(unittest.TestCase):
+    """Recut of PR 332: 0.6s frame reuse, tap invalidation."""
+
+    def _machine(self, now, captures, taps):
+        from app.routines.base import BaseRoutineStateMachine
+
+        def capture():
+            captures.append(1)
+            return Image.new("RGB", (100, 200))
+
+        return BaseRoutineStateMachine(
+            "alliance_support", capture=capture,
+            tap=lambda x, y, label: taps.append((x, y, label)),
+            swipe=lambda *a, **k: None,
+            inspect=lambda: [{"label": "Alliance Tech", "left": 10,
+                              "top": 10, "width": 20, "height": 10,
+                              "confidence": 95}],
+            clock=lambda: now[0])
+
+    def test_reuse_expiry_and_tap_invalidation(self):
+        now, captures, taps = [0.0], [], []
+        machine = self._machine(now, captures, taps)
+        machine._frame()
+        machine._frame()
+        self.assertEqual(len(captures), 1)  # <=0.6s reuse
+        now[0] += 0.7
+        machine._frame()
+        self.assertEqual(len(captures), 2)  # expired, recaptured
+        machine.tap_normalized(0.5, 0.5, "Alliance Tech")
+        self.assertEqual(len(captures), 2)  # no dimension recapture
+        machine._frame()
+        self.assertEqual(len(captures), 3)  # tap invalidated
+        machine.tap_normalized(0.5, 0.5, "again")
+        machine.tap_normalized(0.5, 0.5, "third")
+        self.assertEqual(len(captures), 4)  # second tap saw fresh frame
+        self.assertEqual(len(taps), 3)
+
+    def test_tap_after_expiry_recaptures(self):
+        now, captures, taps = [0.0], [], []
+        machine = self._machine(now, captures, taps)
+        machine._frame()
+        self.assertEqual(len(captures), 1)
+        now[0] += 0.7
+        machine.tap_normalized(0.5, 0.5, "Alliance Tech")
+        # The held frame expired before the tap, so the tap must
+        # recapture fresh instead of reusing stale dimensions.
+        self.assertEqual(len(captures), 2)
+        self.assertEqual(len(taps), 1)
+
+    def test_wait_polls_and_swipe_never_reuse(self):
+        now, captures, taps = [0.0], [], []
+        machine = self._machine(now, captures, taps)
+        machine._frame()
+        machine._text_regions()
+        self.assertEqual(len(captures), 2)  # poll path is always fresh
+        machine.swipe_normalized(0.5, 0.8, 0.5, 0.3)
+        machine._frame()
+        self.assertEqual(len(captures), 3)  # swipe invalidated
+
+
+class AllianceWaitReuseTests(unittest.TestCase):
+    def test_donate_reuses_wait_results_no_recapture(self):
+        from app.routines import alliance
+        from app.routines.flyer_common import frame_text as real_frame_text
+        done = [_region("Alliance Tech", 300, 80),
+                _region("Recommended", 100, 200),
+                _region("Donation limit reached", 300, 900)]
+        machine = _FakeMachine([HUB, TECH, done])
+        calls = []
+
+        def counting_frame_text(m):
+            calls.append(1)
+            return real_frame_text(m)
+
+        with patch.object(alliance, "frame_text", counting_frame_text):
+            result = alliance._donate_tech(machine, {})
+        self.assertEqual(result["donations"], 1)
+        # Only the donation loop re-reads; both waits reuse their
+        # result instead of paying a frame_text recapture each.
+        self.assertEqual(len(calls), 1)
+
+
 def _png_bytes():
     from io import BytesIO
     buf = BytesIO()

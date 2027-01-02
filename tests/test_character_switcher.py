@@ -385,5 +385,63 @@ class CharacterOCRTests(unittest.TestCase):
             self.assertEqual(tap.call_args_list[2].args[4], "Manage Char.")
 
 
+
+class SwitchDialogExactBoundaryTests(unittest.TestCase):
+    """Recut of PR 332 onto PR 333: substring proof was the bug.
+
+    Main proved OzBeardfarm10 for target OzBeardfarm1 because the
+    name was a substring of the dialog text. Exact boundary only.
+    """
+
+    def _frame(self, text):
+        return {"text": text,
+                "lines": [{"text": text, "confidence": 95}],
+                "ocr_data": {"text": text.split()}}
+
+    def test_exact_name_with_switch_prompt_proves(self):
+        switcher = CharacterSwitcher(sleeper=lambda _s: None)
+        self.assertTrue(switcher._dialog_proof(
+            self._frame("Switch to OzBeardfarm1 ? Switch Confirm"),
+            "OzBeardfarm1"))
+        self.assertTrue(switcher._dialog_proof(
+            self._frame("Switch to Oz Beard farm1 Confirm"),
+            "Oz Beard farm1"))
+
+    def test_near_names_do_not_prove(self):
+        switcher = CharacterSwitcher(sleeper=lambda _s: None)
+        for text, target in (
+            ("Switch to OzBeardfarm10 ? Switch", "OzBeardfarm1"),
+            ("Switch to OzBeardfarm1Y ? Switch", "OzBeardfarm1"),
+            ("Switch to xOzBeardfarm1 ? Switch", "OzBeardfarm1"),
+            ("Switch to ozbeardfarm1 ? Switch", "OzBeardfarm1"),
+            ("Switch to OzBeardfarm1_2 ? Switch", "OzBeardfarm1"),
+            ("Switch to OzBeardfarm1-2 ? Switch", "OzBeardfarm1"),
+            ("Switch to OzBeardfarm1\u00e9 ? Switch", "OzBeardfarm1"),
+            ("Switch to \u00e9OzBeardfarm1 ? Switch", "OzBeardfarm1"),
+            ("Switch to Oz Beard farm10 Confirm", "Oz Beard farm1"),
+            ("Switch to Oz Beard farm1x Confirm", "Oz Beard farm1"),
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(switcher._dialog_proof(
+                    self._frame(text), target))
+
+    def test_whitespace_target_never_proves(self):
+        switcher = CharacterSwitcher(sleeper=lambda _s: None)
+        for target in ("", "   ", "\t\n"):
+            with self.subTest(target=repr(target)):
+                self.assertFalse(switcher._dialog_proof(
+                    self._frame("Switch Confirm"), target))
+
+    def test_progress_callback_beats_once_not_doubled(self):
+        seen = []
+        switcher = CharacterSwitcher(
+            sleeper=lambda _s: None, progress_callback=seen.append)
+        switcher._instance_id = "oz"
+        with patch("app.run_verdict.beat") as instance_beat:
+            switcher._beat("capture")
+        self.assertEqual(seen, ["capture"])
+        instance_beat.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
