@@ -80,7 +80,7 @@ class DesktopApiTests(unittest.TestCase):
             str(console), 3, adb_path=str(console.parent / "adb.exe"),
             known_serial=None, timeout=2,
         )
-        capture.assert_called_once_with(str(console.parent / "adb.exe"), "emulator-5560")
+        capture.assert_called_once_with(str(console.parent / "adb.exe"), "emulator-5560", priority="preview")
         with connect() as db:
             row = db.execute("SELECT endpoint,adb_port FROM android_instances WHERE id=?",
                              (instance_id,)).fetchone()

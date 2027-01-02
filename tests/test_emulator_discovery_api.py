@@ -421,7 +421,7 @@ class EmulatorDiscoveryApiTests(unittest.TestCase):
             str(console), 0, adb_path=str(self.root / "adb.exe"),
             known_serial=None, timeout=2,
         )
-        capture.assert_called_once_with(str(self.root / "adb.exe"), "127.0.0.1:5555")
+        capture.assert_called_once_with(str(self.root / "adb.exe"), "127.0.0.1:5555", priority="preview")
 
     def test_screen_endpoint_rejects_stopped_emulator(self):
         console = self.root / "LDPlayer9" / "ldconsole.exe"
