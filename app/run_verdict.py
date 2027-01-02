@@ -22,6 +22,12 @@ from urllib.request import Request as URLRequest, urlopen
 
 HEARTBEAT_STALL_SECONDS = 45.0
 PROVEN_STREAK = 3
+EXACT_OZ_NAME = "Beard of Oz"
+_REPLAY_EXECUTORS = frozenset({
+    "saved_visual_recording", "visual_recording_replay",
+    "macro_replay", "replay", "recording_replay",
+})
+_SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 ZERO_ACTION_LABEL = "zero_action_not_proven"
 # Missing evidence uses the same honest label as zero-action
 # (PR #282 reference implementation); evidence_missing distinguishes it.
@@ -255,12 +261,16 @@ _heartbeats: dict[str, dict] = {}
 
 
 def beat(run_key: str, step: str, detail: str = "") -> None:
+    now_wall = datetime.now(timezone.utc).isoformat()
     with _lock:
-        _heartbeats[str(run_key)] = {
+        entry = _heartbeats.get(str(run_key)) or {
+            "beat_count": 0, "first_wall": now_wall}
+        entry.update({
             "step": str(step)[:120], "detail": str(detail)[:240],
-            "at": time.monotonic(),
-            "wall": datetime.now(timezone.utc).isoformat(),
-        }
+            "at": time.monotonic(), "wall": now_wall,
+            "beat_count": int(entry.get("beat_count") or 0) + 1,
+        })
+        _heartbeats[str(run_key)] = entry
 
 
 def heartbeat(run_key: str) -> dict | None:
@@ -276,6 +286,158 @@ def heartbeat(run_key: str) -> dict | None:
 def clear_heartbeat(run_key: str) -> None:
     with _lock:
         _heartbeats.pop(str(run_key), None)
+
+
+def is_replay_executor(result: dict) -> bool:
+    executor = str(result.get("executor") or "").strip().casefold()
+    return bool(result.get("replay") is True
+                or executor in _REPLAY_EXECUTORS
+                or "replay" in executor)
+
+
+def heartbeat_summary(run_key=None, supplied=None) -> dict:
+    """Payload summary. No heartbeat evidence -> explicit unknown."""
+    entry = supplied if isinstance(supplied, dict) and supplied else None
+    if entry is None and run_key is not None:
+        entry = heartbeat(str(run_key))
+    if not entry:
+        return {"present": False, "status": "unknown",
+                "last_step": None, "detail": None, "beat_count": None,
+                "age_seconds": None, "stalled": None,
+                "first_beat_at": None, "last_beat_at": None}
+    age = entry.get("age_seconds")
+    return {
+        "present": True, "status": "recorded",
+        "last_step": (str(entry.get("step") or entry.get("last_step"))[:120]
+                      if (entry.get("step") or entry.get("last_step"))
+                      else None),
+        "detail": (str(entry["detail"])[:240]
+                   if entry.get("detail") else None),
+        "beat_count": entry.get("beat_count"),
+        "age_seconds": (round(float(age), 3)
+                        if isinstance(age, (int, float)) else None),
+        "stalled": entry.get("stalled")
+                   if isinstance(entry.get("stalled"), bool) else None,
+        "first_beat_at": entry.get("first_wall")
+                         or entry.get("first_beat_at"),
+        "last_beat_at": entry.get("wall") or entry.get("last_beat_at"),
+    }
+
+
+def screenshot_info(screenshot_path=None, result=None) -> dict:
+    result = result if isinstance(result, dict) else {}
+    raw = str(screenshot_path or result.get("screenshot_path")
+              or result.get("screenshot") or "") or None
+    if not raw:
+        return {"filename": None, "sha256": None,
+                "hash_status": "unknown_not_provided"}
+    filename = re.split(r"[\\/]", raw)[-1] or None
+    digest = None
+    status = "unknown_missing_file"
+    try:
+        path = Path(raw)
+        if path.is_file():
+            hasher = hashlib.sha256()
+            with path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    hasher.update(chunk)
+            digest = hasher.hexdigest()
+            status = "computed"
+    except OSError:
+        digest, status = None, "unknown_unreadable_file"
+    if digest is None:
+        provided = str(result.get("screenshot_sha256") or "").casefold()
+        if _SHA256_RE.match(provided):
+            digest, status = provided, "provided_unverified"
+    return {"filename": filename, "sha256": digest, "hash_status": status}
+
+
+def detection_info(result, verdict, label) -> dict:
+    result = result if isinstance(result, dict) else {}
+    found = None
+    for key in ("detection_failure_label", "failure_label",
+                "jungle_vision_label", "detection_label"):
+        if result.get(key):
+            found = str(result[key])[:160]
+            break
+    if found is None and isinstance(result.get("detection"), dict):
+        inner = result["detection"].get("failure_label") \
+            or result["detection"].get("label")
+        if inner:
+            found = str(inner)[:160]
+    if found:
+        return {"failure_label": found, "status": "labeled"}
+    if verdict == "fail":
+        # A failure with no detection evidence is unknown, never invented
+        # from the routine label.
+        return {"failure_label": None, "status": "unknown"}
+    return {"failure_label": None, "status": "not_applicable"}
+
+
+def _identity_source(result, supplied):
+    if isinstance(supplied, dict) and supplied:
+        return supplied
+    if isinstance(result.get("identity_evidence"), dict):
+        return result["identity_evidence"]
+    if isinstance(result.get("evidence_chain"), dict):
+        return result["evidence_chain"]
+    return result
+
+
+def instance_identity(instance_id, result=None, supplied=None) -> dict:
+    """Exact Beard-of-Oz eligibility, fail-closed.
+
+    Eligible only when an exact "Beard of Oz" character/account/nest
+    name is present together with account_id, character_id, an
+    instance_id matching this verdict, and an adb_serial. A name alone,
+    an instance nickname alone, or any missing/mismatched link is
+    unknown (or known_non_oz) and earns no proof.
+    """
+    result = result if isinstance(result, dict) else {}
+    src = _identity_source(result, supplied)
+    character = src.get("character") if isinstance(src.get("character"), dict) else {}
+    device = src.get("device") if isinstance(src.get("device"), dict) else {}
+
+    def pick(*keys):
+        for holder in (src, character, device, result):
+            for key in keys:
+                value = holder.get(key)
+                if value not in (None, ""):
+                    return str(value).strip()
+        return None
+
+    names = {
+        "character_name": pick("character_name"),
+        "account_name": pick("account_name"),
+        "nest_name": pick("nest_name"),
+    }
+    identity = {
+        "instance_id": pick("instance_id") or (str(instance_id) or None),
+        "instance_name": pick("instance_name"),
+        **names,
+        "account_id": pick("account_id"),
+        "character_id": pick("character_id"),
+        "nest_id": pick("nest_id"),
+        "adb_serial": pick("adb_serial"),
+    }
+    exact_name = any(v == EXACT_OZ_NAME for v in names.values())
+    any_name = any(names.values())
+    missing = [k for k in ("account_id", "character_id", "adb_serial")
+               if not identity[k]]
+    if not exact_name:
+        missing.append("exact_beard_of_oz_name")
+    if identity["instance_id"] != (str(instance_id) or None):
+        missing.append("instance_id_match")
+    eligible = exact_name and not missing
+    if eligible:
+        status = "exact_beard_of_oz"
+    elif any_name and not exact_name:
+        status = "known_non_oz"
+    else:
+        status = "unknown"
+    return {**identity, "status": status,
+            "proof_eligible": eligible,
+            "missing_evidence": [] if eligible else missing}
 
 
 def parse_diamonds(text: object) -> int | None:
@@ -338,7 +500,8 @@ def streak_for(routine_key: str) -> int:
 def build_verdict(*, run_id, routine_key, instance_id, outcome,
                   label, duration_ms, result=None, diamonds_before=None,
                   diamonds_after=None, screenshot_path=None,
-                  last_step=None) -> dict:
+                  last_step=None, heartbeat_supplied=None,
+                  identity_evidence=None) -> dict:
     result = result if isinstance(result, dict) else {}
     if diamonds_before is None:
         diamonds_before = parse_diamonds(result.get("diamonds_before"))
@@ -370,10 +533,28 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         streak_neutral = _neutral_noop(result, attempted)
     elif verdict == "pass":
         counts_toward_proof = True
+    # Auto capture proof gate (Beard 2027-01-02): a productive pass is
+    # a pass on any nest, but proof credit is exact Beard of Oz only
+    # and replay executors earn zero. Blocked proof is streak-neutral
+    # for the Oz streak: it neither extends nor resets it.
+    identity = instance_identity(instance_id, result, identity_evidence)
+    replay = is_replay_executor(result)
+    proof_block_reason = None
+    if counts_toward_proof and (replay or not identity["proof_eligible"]):
+        counts_toward_proof = False
+        streak_neutral = True
+        proof_block_reason = ("replay_executor_zero_credit" if replay
+                              else f"identity_{identity['status']}")
     streak = streak_for(routine_key)
     streak_after = (streak + 1 if counts_toward_proof
                     else streak if streak_neutral else 0)
-    shot = str(screenshot_path or result.get("screenshot") or "") or None
+    shot_info = screenshot_info(screenshot_path, result)
+    shot = shot_info["filename"]
+    hb_summary = heartbeat_summary(
+        instance_id, heartbeat_supplied or result.get("heartbeat"))
+    if last_step and not hb_summary["last_step"]:
+        hb_summary = {**hb_summary, "last_step": str(last_step)[:120]}
+    detection = detection_info(result, verdict, label)
     return {
         "run_id": str(run_id or ""), "routine_key": str(routine_key),
         "instance_id": str(instance_id or ""), "verdict": verdict,
@@ -382,7 +563,20 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "duration_s": round((duration_ms or 0) / 1000, 1),
         "diamonds_before": diamonds_before, "diamonds_after": diamonds_after,
         "diamonds_delta": delta, "screenshot": shot,
-        "last_step": last_step, "streak_after": streak_after,
+        "screenshot_filename": shot_info["filename"],
+        "screenshot_sha256": shot_info["sha256"],
+        "screenshot_hash_status": shot_info["hash_status"],
+        "heartbeat": hb_summary,
+        "detection": detection,
+        "detection_failure_label": detection["failure_label"],
+        "instance_identity": identity,
+        "proof_eligible": identity["proof_eligible"],
+        "executor": (str(result["executor"])
+                     if result.get("executor") else None),
+        "replay_executor": replay,
+        "proof_block_reason": proof_block_reason,
+        "last_step": hb_summary["last_step"] or last_step,
+        "streak_after": streak_after,
         "action_count": action_count, "skipped": skipped,
         "verified_noop": verified_noop,
         "counts_toward_proof": counts_toward_proof,
@@ -427,9 +621,9 @@ def verdict_line(v: dict) -> str:
 # so concurrent drains/emits cannot double-send or lose an appended
 # verdict to compaction; acked run_ids are compacted out of the outbox
 # and recorded in delivery.jsonl, never resent.
-VERDICT_ENDPOINT_ALLOWLIST = frozenset({
-    "https://ant-legion-multiverse.pages.dev/api/verdict-report",
-})
+DEFAULT_VERDICT_ENDPOINT = (
+    "https://ant-legion-multiverse.pages.dev/api/verdict-report")
+VERDICT_ENDPOINT_ALLOWLIST = frozenset({DEFAULT_VERDICT_ENDPOINT})
 _HOST_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _DRAIN_CAP = 3
 _POST_TIMEOUT_SECONDS = 2.0
@@ -439,13 +633,22 @@ _drain_threads_lock = threading.Lock()
 
 
 def _endpoint_state() -> tuple[str | None, str | None]:
-    """(allowlisted endpoint, None) or (None, not_configured reason)."""
+    """(allowlisted endpoint, None) or (None, not_configured reason).
+
+    No env: the enrolled relay credential is the switch and selects
+    the allowlisted default endpoint automatically (Beard
+    2027-01-02) -- no manual env, no button. Explicit off/none/
+    disabled opts out; a non-allowlisted or non-https endpoint
+    never sends.
+    """
     raw = os.environ.get("MONKEYBOT_VERDICT_ENDPOINT", "").strip()
     if raw == "https://accountmaster" + ".pages.dev/api/verdict-report":
         # Enrolled machines pre-rename: migrate the exact legacy endpoint.
-        raw = "https://ant-legion-multiverse.pages.dev/api/verdict-report"
+        raw = DEFAULT_VERDICT_ENDPOINT
     if not raw:
-        return None, "endpoint_not_set"  # default-off, never implicit
+        if _relay_credential() is None:
+            return None, "relay_credential_not_enrolled"
+        return DEFAULT_VERDICT_ENDPOINT, None
     if raw.casefold() in ("off", "none", "disabled"):
         return None, "endpoint_disabled"
     if not raw.startswith("https://"):
@@ -714,3 +917,43 @@ def emit_verdict(v: dict, *, root: Path | None = None, opener=None,
     except Exception:
         pass
     return v
+
+
+# --- Auto capture gate (Beard 2027-01-02) ------------------------------
+def evaluate_auto_capture_gate(v: dict) -> dict:
+    """Blocking gate for auto-capture completeness/proof claims.
+
+    A failing case is blocked with named reasons; a complete exact-Oz
+    enrolled case passes. Unknown evidence blocks, never upgrades.
+    """
+    reasons = []
+    delivery = v.get("delivery") or {}
+    if delivery.get("state") not in ("pending", "sent"):
+        reasons.append(
+            f"delivery_not_configured:{delivery.get('reason') or 'unknown'}")
+    hb = v.get("heartbeat") or {}
+    if hb.get("present") is not True:
+        reasons.append("heartbeat_unknown")
+    detection = v.get("detection") or {}
+    if v.get("verdict") == "fail" \
+            and detection.get("status") != "labeled":
+        reasons.append("detection_failure_label_unknown")
+    if not v.get("screenshot_filename"):
+        reasons.append("screenshot_filename_missing")
+    if v.get("screenshot_hash_status") != "computed" \
+            or not _SHA256_RE.match(str(v.get("screenshot_sha256") or "")):
+        reasons.append("screenshot_hash_unknown")
+    identity = v.get("instance_identity") or {}
+    if v.get("proof_credit") is True:
+        if v.get("proof_eligible") is not True \
+                or identity.get("status") != "exact_beard_of_oz":
+            reasons.append("proof_credit_without_exact_oz_identity")
+        if v.get("replay_executor") is True:
+            reasons.append("replay_executor_proof_credit")
+    if v.get("replay_executor") is True \
+            and v.get("proof_credit") is not False:
+        reasons.append("replay_executor_proof_credit")
+    if identity.get("status") != "exact_beard_of_oz" \
+            and v.get("proof_credit") is True:
+        reasons.append("non_oz_or_unknown_proof_credit")
+    return {"allowed": not reasons, "blocked_reasons": reasons}

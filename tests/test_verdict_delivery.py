@@ -165,9 +165,15 @@ class VerdictDeliveryTests(unittest.TestCase):
         self.assertEqual(_outbox_run_ids(self.base), ["run-1"])
 
     # --- enrolled-only: default-off, allowlist, credential ----------
-    def test_endpoint_default_off_skips_drain(self):
+    def test_no_endpoint_and_no_credential_skips_drain(self):
+        # Auto capture (2027-01-02): enrollment is the switch. With
+        # no endpoint env AND no enrolled credential nothing sends;
+        # enrolled + no env auto-selects the default (covered in
+        # test_auto_capture.py).
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("MONKEYBOT_VERDICT_ENDPOINT", None)
+            os.environ.pop("MONKEY_BOT_REMOTE_HOST_ID", None)
+            os.environ.pop("MONKEY_BOT_REMOTE_HOST_TOKEN", None)
             v = _verdict()
             self.assertEqual(v["delivery"]["state"], "not_configured")
             _write_outbox(self.base, v)
@@ -181,7 +187,7 @@ class VerdictDeliveryTests(unittest.TestCase):
         self.assertEqual(results, {})
         self.assertEqual(emitted["delivery"],
                          {"state": "not_configured",
-                          "reason": "endpoint_not_set"})
+                          "reason": "relay_credential_not_enrolled"})
         self.assertFalse((self.base / "delivery.jsonl").exists())
         self.assertEqual(_outbox_run_ids(self.base), ["run-1", "run-off"])
 

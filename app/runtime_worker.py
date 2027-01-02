@@ -1363,7 +1363,10 @@ class DirectADBExecutor:
                 instance_id=instance_id, outcome=outcome,
                 label=kwargs.get("failure_code") or metadata.get("label") or "ok",
                 duration_ms=duration_ms, result=metadata,
-                last_step=hb.get("step"))
+                last_step=hb.get("step"), heartbeat_supplied=hb,
+                identity_evidence=_chain,
+                screenshot_path=(metadata.get("screenshot_path")
+                                 or metadata.get("screenshot")))
             _chain["objective"]["productive_requirement"] = verdict.get(
                 "productive_requirement")
             _chain["objective"]["productive_met"] = verdict.get(
