@@ -285,42 +285,254 @@ def beat(run_key: str, step: str, detail: str = "") -> None:
     Beats are tied to work, never a dumb timer, so a truly hung thread
     still stalls.
     """
+    now = time.monotonic()
     with _lock:
         previous = _heartbeats.get(str(run_key)) or {}
         _heartbeats[str(run_key)] = {
             "step": str(step)[:120], "detail": str(detail)[:240],
-            "at": time.monotonic(),
+            "at": now,
+            "first_at": previous.get("first_at", now),
             "wall": datetime.now(timezone.utc).isoformat(),
             "progress": int(previous.get("progress") or 0) + 1,
         }
 
 
-def mark_terminal_timeout(run_key: str, reason: str) -> None:
+def mark_terminal_timeout(run_key: str, reason: str,
+                          run_id=None) -> None:
     """Fence a run the watchdog already terminally failed.
 
     The child thread cannot be killed; if it later finishes, its late
-    success must never emit PASS or earn streak/proof credit.
+    success must never emit PASS or earn streak/proof credit. The
+    fence is keyed to the run identity when known: a fence left by a
+    quarantined run whose child never returned must never poison the
+    next run on the same instance, so a mark naming a different run
+    replaces the stale fence instead of being ignored.
     """
     with _lock:
+        existing = _terminal_timeouts.get(str(run_key))
+        if existing is not None:
+            old_run = existing.get("run_id")
+            if run_id is None or old_run is None \
+                    or str(old_run) == str(run_id):
+                if old_run is None and run_id is not None:
+                    existing["run_id"] = str(run_id)
+                return
         _terminal_timeouts[str(run_key)] = {
             "reason": str(reason)[:240], "at": time.monotonic(),
             "wall": datetime.now(timezone.utc).isoformat(),
+            "run_id": str(run_id) if run_id is not None else None,
+            "verdict_claimed": False,
+            "verdict_emitted": False,
         }
 
 
-def consume_terminal_timeout(run_key: str, started_monotonic=None):
-    """Return and clear the fence for the run that started before it."""
+def clear_stale_terminal_fence(run_key: str, run_id=None,
+                               started_monotonic=None) -> bool:
+    """Drop a fence that belongs to an earlier run on this instance.
+
+    Called when a new run starts: a quarantined child that never
+    reached its finish (for example a BaseException outside the
+    execute() funnel) leaves its fence behind, and that fence must
+    not claim, suppress, or fail the next run. A fence naming this
+    run, or fenced after this run started, is kept. Returns True
+    when a stale fence was cleared.
+    """
+    with _lock:
+        entry = _terminal_timeouts.get(str(run_key))
+        if not entry:
+            return False
+        fenced_run = entry.get("run_id")
+        if fenced_run is not None and run_id is not None:
+            if str(fenced_run) == str(run_id):
+                return False
+            _terminal_timeouts.pop(str(run_key), None)
+            return True
+        if started_monotonic is not None:
+            try:
+                if float(entry["at"]) < float(started_monotonic):
+                    _terminal_timeouts.pop(str(run_key), None)
+                    return True
+            except (TypeError, ValueError, KeyError):
+                pass
+        return False
+
+
+def consume_terminal_timeout(run_key: str, started_monotonic=None,
+                             run_id=None):
+    """Return and clear the fence for the run that started before it.
+
+    A fence that predates the consuming run, or names a different
+    run, is stale: it is popped and ignored so it cannot poison this
+    or the next run on the instance.
+    """
     with _lock:
         entry = _terminal_timeouts.get(str(run_key))
         if not entry:
             return None
+        fenced_run = entry.get("run_id")
+        if fenced_run is not None and run_id is not None \
+                and str(fenced_run) != str(run_id):
+            _terminal_timeouts.pop(str(run_key), None)
+            return None
         if started_monotonic is not None:
             try:
                 if float(started_monotonic) > float(entry["at"]):
+                    _terminal_timeouts.pop(str(run_key), None)
                     return None
             except (TypeError, ValueError):
                 pass
         return _terminal_timeouts.pop(str(run_key), None)
+
+
+def terminal_fence(run_key: str) -> dict | None:
+    """Peek at the terminal fence without consuming it."""
+    with _lock:
+        entry = _terminal_timeouts.get(str(run_key))
+        return dict(entry) if entry else None
+
+
+def claim_terminal_verdict(run_key: str) -> bool:
+    """True for the one caller allowed to emit the terminal verdict.
+
+    No fence: normal single emit. Fenced: the watchdog (at quarantine
+    time) or the late child, whoever claims first emits; the other
+    suppresses its duplicate, so a fenced run ends exactly once. A
+    claim alone never suppresses the other side: suppression keys on
+    the durable emitted marker, and a failed emit releases the claim
+    (see emit_verdict_once) so one exception cannot yield zero
+    verdicts with the late child suppressed.
+    """
+    with _lock:
+        entry = _terminal_timeouts.get(str(run_key))
+        if entry is None:
+            return True
+        if entry.get("verdict_emitted") or entry.get("verdict_claimed"):
+            return False
+        entry["verdict_claimed"] = True
+        return True
+
+
+def release_terminal_verdict_claim(run_key: str) -> None:
+    """Release a claim whose emit did not complete.
+
+    Only an unemitted claim is released; an emitted verdict stays
+    emitted forever for that fence.
+    """
+    with _lock:
+        entry = _terminal_timeouts.get(str(run_key))
+        if entry is not None and not entry.get("verdict_emitted"):
+            entry["verdict_claimed"] = False
+
+
+def mark_terminal_verdict_emitted(run_key: str, run_id=None) -> None:
+    """Record the durable emitted marker for this run's verdict."""
+    with _lock:
+        entry = _terminal_timeouts.get(str(run_key))
+        if entry is not None:
+            entry["verdict_claimed"] = True
+            entry["verdict_emitted"] = True
+        if run_id is not None:
+            _emitted_verdict_runs[str(run_key)] = str(run_id)
+
+
+def terminal_verdict_emitted(run_key: str, run_id=None) -> bool:
+    """True only when a verdict was actually emitted for this run."""
+    with _lock:
+        if run_id is not None and _emitted_verdict_runs.get(
+                str(run_key)) == str(run_id):
+            return True
+        entry = _terminal_timeouts.get(str(run_key))
+        return bool(entry and entry.get("verdict_emitted"))
+
+
+_emit_lock = threading.Lock()
+_emitted_verdict_runs: dict[str, str] = {}
+
+
+def emit_verdict_once(run_key: str, run_id, verdict: dict,
+                      emit_fn=None) -> bool:
+    """Emit exactly one terminal verdict for a run, atomically.
+
+    Claim, emit, and the emitted marker are serialized under one
+    lock, so a concurrent watchdog and late child cannot both emit
+    and cannot both suppress. If the emit raises, the claim is
+    released before the exception propagates, so the other side can
+    still emit exactly once instead of the run ending with zero
+    verdicts. Returns True when this call emitted, False when an
+    earlier emit already covered this run.
+    """
+    emit = emit_fn if emit_fn is not None else emit_verdict
+    with _emit_lock:
+        if terminal_verdict_emitted(run_key, run_id):
+            return False
+        if not claim_terminal_verdict(run_key):
+            # Claimed but not emitted can only be a claim left by a
+            # caller outside this lock; it must not suppress the one
+            # real emit, so take it over rather than ending at zero.
+            release_terminal_verdict_claim(run_key)
+            if not claim_terminal_verdict(run_key):
+                return False
+        try:
+            emit(verdict)
+        except BaseException:
+            release_terminal_verdict_claim(run_key)
+            raise
+        mark_terminal_verdict_emitted(run_key, run_id)
+        return True
+
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def valid_screenshot_sha256(value) -> str | None:
+    """The digest only when it is a real sha256 hex string."""
+    text = str(value or "").strip().casefold()
+    return text if _SHA256_RE.match(text) else None
+
+
+def hash_screenshot_file(name, *, root: Path | None = None) -> str | None:
+    """sha256 of a previously saved verdict screenshot, or None.
+
+    Only the basename under logs/verdicts is read, so a stored name
+    can never point the hasher outside the verdict folder. A missing
+    or unreadable file returns None and the caller downgrades the
+    screenshot state to unknown instead of trusting a stale digest.
+    """
+    base_name = Path(str(name or "")).name
+    if not base_name:
+        return None
+    try:
+        base = (root or Path(__file__).resolve().parents[1]) \
+            / "logs" / "verdicts"
+        return hashlib.sha256((base / base_name).read_bytes()).hexdigest()
+    except Exception:
+        return None
+
+
+def save_terminal_screenshot(run_id, image, *, root: Path | None = None):
+    """Persist the terminal frame so every verdict carries a screenshot.
+
+    Returns (name, sha256) or (None, None) when no frame exists: an
+    explicit unknown, never a fake reference. Best-effort, never raises.
+    """
+    if image is None:
+        return None, None
+    try:
+        base = (root or Path(__file__).resolve().parents[1]) \
+            / "logs" / "verdicts"
+        base.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_",
+                      str(run_id or "run")) + "_frame.png"
+        frame = image
+        width = float(getattr(image, "width", 0) or 0)
+        height = float(getattr(image, "height", 0) or 0)
+        if width > 960 and height > 0 and hasattr(image, "resize"):
+            frame = image.resize((960, max(1, int(height * 960 / width))))
+        frame.save(base / name, format="PNG")
+        digest = hashlib.sha256((base / name).read_bytes()).hexdigest()
+        return name, digest
+    except Exception:
+        return None, None
 
 
 def heartbeat(run_key: str) -> dict | None:
@@ -328,7 +540,12 @@ def heartbeat(run_key: str) -> dict | None:
         entry = dict(_heartbeats.get(str(run_key)) or {})
     if not entry:
         return None
-    entry["age_seconds"] = max(0.0, time.monotonic() - entry.pop("at"))
+    at = entry.pop("at")
+    first_at = entry.pop("first_at", at)
+    entry["age_seconds"] = max(0.0, time.monotonic() - at)
+    entry["elapsed_seconds"] = max(0.0, time.monotonic() - first_at)
+    entry["stall_budget_seconds"] = HEARTBEAT_STALL_SECONDS
+    entry["progress_count"] = int(entry.get("progress") or 0)
     entry["stalled"] = entry["age_seconds"] > HEARTBEAT_STALL_SECONDS
     return entry
 
@@ -408,13 +625,21 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
     delta = (diamonds_after - diamonds_before
              if diamonds_before is not None and diamonds_after is not None else None)
     verdict = "pass" if outcome == "success" else "fail"
+    terminal_reason = str(
+        result.get("terminal_timeout_reason") or label or "")
+    if terminal_reason not in ("routine_timeout_no_heartbeat",
+                               "routine_deadline"):
+        terminal_reason = "routine_timeout_no_heartbeat"
     terminal_timeout = bool(
         result.get("terminal_timeout") is True
-        or str(label or "") == "routine_timeout_no_heartbeat")
+        or str(label or "") in ("routine_timeout_no_heartbeat",
+                                "routine_deadline"))
+    late_outcome = None
     if terminal_timeout:
         # Late completion after a terminal watchdog timeout/quarantine
         # is a failure forever: no PASS, no streak, no proof credit.
-        verdict, label = "fail", "routine_timeout_no_heartbeat"
+        late_outcome = verdict
+        verdict, label = "fail", terminal_reason
     action_count, skipped, productive = _action_evidence(result)
     requirement, productive_met, attempted = productive_requirement(
         routine_key, result)
@@ -455,14 +680,25 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
     streak_after = (streak + 1 if counts_toward_proof
                     else streak if streak_neutral else 0)
     shot = str(screenshot_path or result.get("screenshot") or "") or None
+    digest = valid_screenshot_sha256(result.get("screenshot_sha256"))
+    # Captured means a named frame AND its sha256. A name with a
+    # missing or malformed digest downgrades to an explicit unknown,
+    # never captured with a None hash.
+    shot_state = ("captured" if shot and digest
+                  else "unknown_unhashed" if shot
+                  else "unknown_no_frame")
     return {
         "run_id": str(run_id or ""), "routine_key": str(routine_key),
         "instance_id": str(instance_id or ""), "verdict": verdict,
-        "label": str(label or ("ok" if verdict == "pass" else "routine_failed")),
+        "label": (str(label) if label and str(label) != "unknown"
+                  else "ok" if verdict == "pass"
+                  else "unclassified_routine_failure"),
         "duration_ms": int(duration_ms or 0),
         "duration_s": round((duration_ms or 0) / 1000, 1),
         "diamonds_before": diamonds_before, "diamonds_after": diamonds_after,
         "diamonds_delta": delta, "screenshot": shot,
+        "screenshot_state": shot_state,
+        "screenshot_sha256": digest if shot else None,
         "last_step": last_step, "streak_after": streak_after,
         "action_count": action_count, "skipped": skipped,
         "verified_noop": verified_noop,
@@ -479,6 +715,8 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "timing": timing_info.get("timing") or {},
         "blocked_then_recovered": blocked_recovered,
         "terminal_timeout": terminal_timeout,
+        "quarantined": terminal_timeout,
+        "late_outcome": late_outcome,
         "proven": counts_toward_proof and streak_after >= PROVEN_STREAK,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "delivery": ({"state": "pending"}

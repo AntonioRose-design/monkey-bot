@@ -47,6 +47,33 @@ class RoutineDeadlineError(RuntimeError):
         )
 
 
+class RoutineStallError(RoutineDeadlineError):
+    """No progress heartbeat inside the stall budget. Transient.
+
+    Deadline semantics, kept distinct: the routine deadline is the
+    total ceiling; the 45s heartbeat stall is a no-progress budget
+    only. A progressing routine past 45s is healthy; a routine with
+    no completed substep for 45s is terminally failed and fenced,
+    and its late finish can never become a PASS.
+    """
+
+    def __init__(self, routine_key: str, stall_seconds: float = 45.0,
+                 deadline_seconds: float | None = None):
+        self.routine_key = routine_key
+        self.stall_seconds = float(stall_seconds)
+        self.deadline_seconds = float(
+            deadline_seconds if deadline_seconds is not None
+            else stall_seconds)
+        self.elapsed_seconds = self.stall_seconds
+        RuntimeError.__init__(
+            self,
+            "[routine_timeout_no_heartbeat] routine deadline exceeded: "
+            f"{routine_key} made no progress heartbeat for "
+            f"{self.stall_seconds:.0f}s (stall budget, not the "
+            f"{self.deadline_seconds:.0f}s routine deadline); run "
+            "terminally failed, slot quarantined, emulator not closed.")
+
+
 class RoutineCancelledError(RuntimeError):
     """Execution cancelled for a non-operator reason (watchdog relaunch,
     scheduler quarantine).  Transient: retrying on a fresh session is

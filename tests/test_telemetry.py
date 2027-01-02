@@ -115,7 +115,7 @@ class FailureCodeTests(unittest.TestCase):
             "[shield_timer_unreadable] timer could not be read": "shield_timer_unreadable",
             "[shield_entry_not_found] Bag not visible": "shield_entry_not_found",
             "shield_return_to_hud_unverified": "shield_return_to_hud_unverified",
-            "something entirely novel happened": "unknown",
+            "something entirely novel happened": "unclassified_routine_failure",
         }
         for message, code in cases.items():
             self.assertEqual(failure_code_for(message), code, message)
@@ -123,7 +123,7 @@ class FailureCodeTests(unittest.TestCase):
     def test_no_spend_reassurance_is_not_monetization(self):
         self.assertEqual(
             failure_code_for("Shield response was not verified. No premium spend was attempted."),
-            "unknown",
+            "unclassified_routine_failure",
         )
 
     def test_outcome_mapping(self):
