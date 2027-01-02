@@ -415,12 +415,22 @@ class SwitchDialogExactBoundaryTests(unittest.TestCase):
             ("Switch to xOzBeardfarm1 ? Switch", "OzBeardfarm1"),
             ("Switch to ozbeardfarm1 ? Switch", "OzBeardfarm1"),
             ("Switch to OzBeardfarm1_2 ? Switch", "OzBeardfarm1"),
+            ("Switch to OzBeardfarm1-2 ? Switch", "OzBeardfarm1"),
+            ("Switch to OzBeardfarm1\u00e9 ? Switch", "OzBeardfarm1"),
+            ("Switch to \u00e9OzBeardfarm1 ? Switch", "OzBeardfarm1"),
             ("Switch to Oz Beard farm10 Confirm", "Oz Beard farm1"),
             ("Switch to Oz Beard farm1x Confirm", "Oz Beard farm1"),
         ):
             with self.subTest(text=text):
                 self.assertFalse(switcher._dialog_proof(
                     self._frame(text), target))
+
+    def test_whitespace_target_never_proves(self):
+        switcher = CharacterSwitcher(sleeper=lambda _s: None)
+        for target in ("", "   ", "\t\n"):
+            with self.subTest(target=repr(target)):
+                self.assertFalse(switcher._dialog_proof(
+                    self._frame("Switch Confirm"), target))
 
     def test_progress_callback_beats_once_not_doubled(self):
         seen = []

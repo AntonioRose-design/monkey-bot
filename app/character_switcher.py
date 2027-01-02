@@ -1072,18 +1072,20 @@ class CharacterSwitcher:
         exact OCR word sequence, plus an exact Switch or Confirm word.
         Near names and case variants never prove.
         """
-        if not target_name:
+        if not target_name or not target_name.split():
             return False
         if not self._tokens(inspection).intersection({"switch", "confirm"}):
             return False
         # Character exact boundary, never substring: OzBeardfarm10
         # must not prove OzBeardfarm1, nor a prefix, extra letter,
-        # underscore suffix, or case change. Whitespace runs between
-        # name words may vary with OCR line wrapping; nothing else.
-        pattern = (r"(?<![A-Za-z0-9_])"
+        # underscore or hyphen suffix, unicode letter, or case
+        # change. The boundary is unicode word characters plus
+        # hyphen on both sides. Whitespace runs between name words
+        # may vary with OCR line wrapping; nothing else.
+        pattern = (r"(?<![\w-])"
                    + r"\s+".join(re.escape(part)
                                   for part in target_name.split())
-                   + r"(?![A-Za-z0-9_])")
+                   + r"(?![\w-])")
         if re.search(pattern, str(inspection.get("text") or "")):
             return True
         for line in inspection.get("lines", []) or []:
