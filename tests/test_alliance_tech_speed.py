@@ -370,6 +370,18 @@ class FrameReuseTests(unittest.TestCase):
         self.assertEqual(len(captures), 4)  # second tap saw fresh frame
         self.assertEqual(len(taps), 3)
 
+    def test_tap_after_expiry_recaptures(self):
+        now, captures, taps = [0.0], [], []
+        machine = self._machine(now, captures, taps)
+        machine._frame()
+        self.assertEqual(len(captures), 1)
+        now[0] += 0.7
+        machine.tap_normalized(0.5, 0.5, "Alliance Tech")
+        # The held frame expired before the tap, so the tap must
+        # recapture fresh instead of reusing stale dimensions.
+        self.assertEqual(len(captures), 2)
+        self.assertEqual(len(taps), 1)
+
     def test_wait_polls_and_swipe_never_reuse(self):
         now, captures, taps = [0.0], [], []
         machine = self._machine(now, captures, taps)

@@ -158,10 +158,13 @@ class BaseRoutineStateMachine:
     def tap_normalized(self,x_norm,y_norm,label,*,ocr_text="",paid_whitelisted=False):
         self._check_deadline("tap")
         self._guard_target(label,ocr_text=ocr_text,paid_whitelisted=paid_whitelisted)
-        # Dimensions come from the held frame when one is valid; after
-        # invalidation a fresh capture is required, never stale size.
+        # Dimensions come from the held frame only while it is no
+        # older than 0.6s; after expiry or invalidation a fresh
+        # capture is required, never stale size.
         frame=(self.last_frame if self.last_frame is not None
-               and self._last_frame_at is not None else self._frame())
+               and self._last_frame_at is not None
+               and self._clock()-self._last_frame_at<=0.6
+               else self._frame())
         x,y=float(x_norm),float(y_norm)
         if not(0<=x<=1 and 0<=y<=1): raise ValueError("Normalized tap coordinates must be within 0..1.")
         result=self.tap_callback(round(x*(frame.width-1)),round(y*(frame.height-1)),str(label))
