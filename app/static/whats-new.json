@@ -120,6 +120,14 @@
   "monkeybot": [
     {
       "badge": "New",
+      "body": "Every routine verdict now records itself in Colony Black Box automatically when it finishes, with heartbeat, failure label and screenshot fingerprint. No button and no manual setup beyond relay enrollment. Proof counts Beard of Oz only, replay earns zero, and unknown stays unknown until a real run lands.",
+      "curated": true,
+      "date": "2027-01-02",
+      "status": "merged-not-live-proven",
+      "title": "Black Box auto capture: verdicts record themselves"
+    },
+    {
+      "badge": "New",
       "body": "Scan Characters and every routine now run on measured timing budgets: cheap fingerprint polls instead of full OCR on every wait, live preview pauses while a routine owns the slot, no fixed sleep floors, and a slow run reads slow in its verdict instead of clean. Included in this build; it counts as proven only after it works on a real setup under budget while Beard watches.",
       "curated": true,
       "date": "2027-01-02",
@@ -225,16 +233,6 @@
       "sha": "4f1caa6",
       "status": "merged-not-live-proven",
       "title": "Phone view fits your screen"
-    },
-    {
-      "badge": "Improved",
-      "body": "A fresh command deck with your routine results right under the artwork. Included in this build. It counts as proven only after it works on a real setup.",
-      "curated": true,
-      "date": "2026-12-24",
-      "pr": 199,
-      "sha": "490eb76",
-      "status": "merged-not-live-proven",
-      "title": "New front page"
     }
   ]
 }

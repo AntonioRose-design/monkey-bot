@@ -149,7 +149,17 @@ def test_outcome_evidence_counts_as_proof():
                       instance_id="oz", outcome="success", label="ok",
                       duration_ms=1000,
                       result={"tap_count": 0,
-                              "outcome_evidence": ["claimed_gold"]})
+                              "outcome_evidence": ["claimed_gold"],
+                              "timing": {"first_action_ms": 100,
+                                         "steps": [{"name": "tap",
+                                                    "kind": "tap",
+                                                    "duration_ms": 100}]}},
+                      identity_evidence={
+                          "character": {"account_id": "acct-oz",
+                                        "character_id": "char-oz",
+                                        "character_name": "Beard of Oz"},
+                          "device": {"instance_id": "oz",
+                                     "adb_serial": "serial-oz"}})
     assert v["verdict"] == "pass" and v["proof_credit"] is True
     # Daily Quest table: outcome list alone is not gold/milestone proof.
     v = _verdict({"tap_count": 0, "outcome_evidence": ["claimed_gold"]})
