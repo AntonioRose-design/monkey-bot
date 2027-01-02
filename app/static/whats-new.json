@@ -120,6 +120,14 @@
   "monkeybot": [
     {
       "badge": "Fixed",
+      "body": "Scan Characters and every routine now run on measured timing budgets: cheap fingerprint polls instead of full OCR on every wait, live preview pauses while a routine owns the slot, no fixed sleep floors, and a slow run reads slow in its verdict instead of clean. Included in this build; it counts as proven only after it works on a real setup under budget while Beard watches.",
+      "curated": true,
+      "date": "2027-01-02",
+      "status": "merged-not-live-proven",
+      "title": "Routines peak performance: timing budgets, preview yields, no sleep floors"
+    },
+    {
+      "badge": "Fixed",
       "body": "The build chip now stays visible in Simple Mode and on phones, the membership badge and Activate License button show on mobile too, and the old Extract Local and Sync APK controls are gone: Ant Legion installs only from the official store. Included in this build; it counts as proven only after it works on a real setup.",
       "curated": true,
       "date": "2026-12-31",

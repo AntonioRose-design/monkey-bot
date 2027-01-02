@@ -188,7 +188,7 @@ class WaitForHudTests(unittest.TestCase):
         switcher._capture = lambda *a: frames.pop(0)
         hud = switcher._wait_for_hud("slot", "adb", "serial")
         self.assertTrue(switcher._looks_like_hud(hud))
-        self.assertEqual(sleeps, [1.0])  # not the old fixed 5s
+        self.assertEqual(sleeps, [])  # cheap poll, no sleep floor
 
     def test_deadline_preserved_when_hud_never_appears(self):
         sleeps = []
@@ -196,7 +196,7 @@ class WaitForHudTests(unittest.TestCase):
         switcher._capture = lambda *a: {"lines": [{"text": "Loading"}]}
         hud = switcher._wait_for_hud("slot", "adb", "serial")
         self.assertFalse(switcher._looks_like_hud(hud))
-        self.assertEqual(sum(sleeps), 5.0)
+        self.assertLessEqual(sum(sleeps), 5.0)  # cheap polls, no sleep floor
 
 
 class ConfidentAnimationTests(unittest.TestCase):

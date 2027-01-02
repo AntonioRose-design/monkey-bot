@@ -2088,9 +2088,25 @@ def _fast_screen_jpeg(frame:bytes)->tuple[bytes,int,int]:
     except Exception as exc:
         raise HTTPException(502,"Live screen frame could not be converted to a fast JPEG preview") from exc
 
+def _preview_paused_jpeg()->tuple[bytes,int,int]:
+    """Placeholder shown while preview capture is paused for a routine."""
+    from io import BytesIO
+    from PIL import Image,ImageDraw
+    image=Image.new("RGB",(640,360),(16,20,28));draw=ImageDraw.Draw(image)
+    draw.text((32,150),"Routine running",fill=(240,240,240))
+    draw.text((32,180),"Live preview paused so routine captures go first.",fill=(180,190,205))
+    buffer=BytesIO();image.save(buffer,format="JPEG",quality=80)
+    return buffer.getvalue(),640,360
+
 @router.get("/api/instances/{instance_id}/screen")
 def get_screen(instance_id:str,mode:Literal["fast","full"]=Query(default="full")):
-    """Return a low-bandwidth JPEG preview or the full stored/captured frame."""
+    """Return a low-bandwidth JPEG preview or the full stored/captured frame.
+
+    Preview pause priority (Beard live 2027-01-02): while a routine is
+    claimed/running on this slot, preview never captures on its serial.
+    The last stored frame (or a labelled placeholder) stays on screen
+    so routine captures never queue behind the 400ms preview refresh.
+    """
     with connect() as db:
         row=db.execute("""SELECT i.id,i.name,i.emulator_engine,i.emulator_index,i.adb_port,
                 i.endpoint,i.console_path,i.emulator_state,f.frame,f.mime_type,f.screen_state,
@@ -2098,8 +2114,27 @@ def get_screen(instance_id:str,mode:Literal["fast","full"]=Query(default="full")
             FROM android_instances i
             LEFT JOIN instance_screen_frames f ON f.instance_id=i.id
             WHERE i.id=?""",(instance_id,)).fetchone()
+        active=None
+        if row:
+            try:
+                active=db.execute("""SELECT routine_key FROM automation_tasks
+                    WHERE instance_id=? AND status IN ('claimed','running')
+                    ORDER BY updated_at DESC LIMIT 1""",(instance_id,)).fetchone()
+            except Exception:
+                active=None
     if not row:
         raise HTTPException(404,"Android emulator instance not found")
+    if active is not None:
+        if row["frame"] is not None:
+            frame=bytes(row["frame"]);mime_type=row["mime_type"];width=row["width"];height=row["height"]
+            if mode=="fast":frame,width,height=_fast_screen_jpeg(frame);mime_type="image/jpeg"
+        else:
+            frame,width,height=_preview_paused_jpeg();mime_type="image/jpeg"
+        return {"instance_id":instance_id,"instance_name":row["name"],"mime_type":mime_type,
+            "screen_state":"routine_running_preview_paused","width":width,"height":height,
+            "captured_at":row["captured_at"],"recognized_at":row["recognized_at"],
+            "preview_paused":True,"active_routine_key":active["routine_key"],
+            "frame_base64":base64.b64encode(frame).decode("ascii")}
     if row["frame"] is not None:
         frame=bytes(row["frame"]);mime_type=row["mime_type"];width=row["width"];height=row["height"]
         if mode=="fast":frame,width,height=_fast_screen_jpeg(frame);mime_type="image/jpeg"
@@ -2117,7 +2152,7 @@ def get_screen(instance_id:str,mode:Literal["fast","full"]=Query(default="full")
             row["console_path"],int(row["emulator_index"]),adb_path=adb_path,
             known_serial=row["endpoint"],timeout=2,
         )
-        frame,width,height=capture_ldplayer_screen(adb_path,adb_serial)
+        frame,width,height=capture_ldplayer_screen(adb_path,adb_serial,priority="preview")
         adb_port=_adb_port_from_serial(adb_serial)
         with connect() as db:
             db.execute(
