@@ -120,6 +120,14 @@
   "monkeybot": [
     {
       "badge": "Fixed",
+      "body": "Scan, Switch, and Alliance routines no longer read as stalled while captures are progressing, a watchdog-fenced run can never write a late PASS, character waits honor their real time budget, and Alliance reuses fresh frames instead of recapturing. Included in this build; proof still needs clean Beard of Oz runs.",
+      "curated": true,
+      "date": "2027-01-02",
+      "status": "merged-not-live-proven",
+      "title": "Routine heartbeat tells the truth, fewer recaptures"
+    },
+    {
+      "badge": "Fixed",
       "body": "The build chip now stays visible in Simple Mode and on phones, the membership badge and Activate License button show on mobile too, and the old Extract Local and Sync APK controls are gone: Ant Legion installs only from the official store. Included in this build; it counts as proven only after it works on a real setup.",
       "curated": true,
       "date": "2026-12-31",

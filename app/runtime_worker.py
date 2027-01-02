@@ -2176,6 +2176,11 @@ class DirectADBExecutor:
             entry[path] = entry.get(path, 0) + 1
         except Exception:
             pass
+        try:
+            from .run_verdict import beat as _beat
+            _beat(instance_id, "capture", f"{path} {total_ms}ms")
+        except Exception:
+            pass
         return inspection
 
     def _capture_fast_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
@@ -9745,6 +9750,17 @@ class DirectADBExecutor:
                 "completed_steps": len(taps), "taps": taps,
                 "diamond_spend": 0, "verified": True, "returned_to_nest": True}
 
+    def _character_switcher(self, instance_id: str):
+        """Switcher with real progress beats + deadline boundaries.
+
+        Without this the roster body ran 70s+ with no heartbeat and
+        ignored watchdog cancellation (2027-01-02 diagnostic)."""
+        from .character_switcher import CharacterSwitcher
+        from .run_verdict import beat as _beat
+        return CharacterSwitcher(
+            progress_callback=lambda step: _beat(instance_id, step),
+            deadline_context=self._active_deadline(instance_id))
+
     def _execute_scan_characters(self, instance_id: str, adb_path: str, adb_serial: str,
                                  stop_event: threading.Event | None = None) -> dict:
         """Log the roster + active main account; never switch characters.
@@ -9758,7 +9774,8 @@ class DirectADBExecutor:
             return {"success": False, "executor": "character_switcher",
                     "reason": "Stopped by operator.", "characters": []}
         from .character_switcher import CharacterSwitcher, character_key, summarize_scan_roster
-        discovered = CharacterSwitcher().scan_all(instance_id, adb_path, str(adb_serial))
+        discovered = self._character_switcher(instance_id).scan_all(
+            instance_id, adb_path, str(adb_serial))
         # The active nest HUD is a secondary Queen-level source when roster OCR
         # identifies a character card but misses its Queen Level line.
         try:
@@ -9872,8 +9889,7 @@ class DirectADBExecutor:
         if factory is not None:
             switcher = factory()
         else:
-            from .character_switcher import CharacterSwitcher
-            switcher = CharacterSwitcher()
+            switcher = self._character_switcher(instance_id)
         identity_before = None
         if not target_state:
             # Next different character: prove the roster and the active
@@ -10192,6 +10208,11 @@ class DirectADBExecutor:
 
         try:
             result = self._execute_inner(task, instance, options, stop_event, rules)
+            from .run_verdict import fenced_reason
+            if fenced_reason(instance_id):
+                raise RuntimeError(
+                    "[routine_timeout_no_heartbeat] Watchdog fenced this "
+                    "run; late finish earns no PASS or proof streak.")
         except Exception as exc:
             failure_class = classify_failure(str(exc))
             if failure_code_for(str(exc), failure_class) in (
@@ -11386,10 +11407,18 @@ class DirectRuntimeManager:
                 if _entry:
                     record_execution_log(instance_id, routine_key, "INFO",
                         f"HEARTBEAT {routine_key} step={_entry.get('step')} "
-                        f"age={_entry.get('age_seconds',0):.0f}s detail={_entry.get('detail') or ''}")
+                        f"age={_entry.get('age_seconds',0):.0f}s "
+                        f"step_age={_entry.get('step_age_seconds',0):.0f}s "
+                        f"progress={_entry.get('progress_count',0)} "
+                        f"detail={_entry.get('detail') or ''}")
             except Exception:
                 pass
         if _stalled and thread.is_alive():
+            try:
+                from .run_verdict import fence_run
+                fence_run(instance_id, "routine_timeout_no_heartbeat")
+            except Exception:
+                pass
             cancel = getattr(self.executor, "cancel_routine", None)
             if callable(cancel):
                 cancel(instance_id, "routine_timeout_no_heartbeat")

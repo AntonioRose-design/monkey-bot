@@ -284,11 +284,27 @@ class CharacterSwitcher:
         *,
         template_dir: str | Path | None = None,
         template_scorer: Callable[[Any, dict[str, Any], list[Path]], float | None] | None = None,
+        progress_callback=None,
+        deadline_context=None,
     ):
         self._sleep = sleeper
         self.confidence_floor = float(confidence_floor)
         self.template_dir = Path(template_dir).expanduser() if template_dir else None
         self._template_scorer = template_scorer
+        self._progress_callback = progress_callback
+        self._deadline_context = deadline_context
+        self._capture_cache: tuple[str, dict] | None = None
+
+    def _progress(self, step: str) -> None:
+        # Deadline first: a cancelled run stops at this boundary and
+        # never taps again; progress beat second so age = real work.
+        if self._deadline_context is not None:
+            self._deadline_context.check(step)
+        if self._progress_callback is not None:
+            try:
+                self._progress_callback(step)
+            except Exception:
+                pass
 
     @staticmethod
     def _adb(adb_path: str, adb_serial: str, *args: str, timeout: int = 12):
@@ -306,8 +322,10 @@ class CharacterSwitcher:
         return result.stdout or b""
 
     def _capture(self, instance_id: str, adb_path: str, adb_serial: str) -> dict[str, Any]:
+        self._progress("capture")
         from .adb_transport import capture_png
         png = capture_png(adb_path, adb_serial, timeout=15)
+        self._progress("capture_ocr")
         try:
             import pytesseract
             from pytesseract import Output
@@ -321,10 +339,24 @@ class CharacterSwitcher:
             with Image.open(BytesIO(png)) as opened:
                 opened.load()
                 image = opened.convert("RGB")
+            fingerprint = _fingerprint(image)
+            import hashlib
+            exact = hashlib.sha256(image.tobytes()).hexdigest()
+            cached = self._capture_cache
+            if cached is not None and cached[0] == exact:
+                # Static screen poll: reuse OCR, never re-run Tesseract
+                # on identical pixels. Fresh image object still returned.
+                parsed = dict(cached[1])
+                parsed.update({"image": image, "fingerprint": fingerprint,
+                               "ocr_available": True})
+                self._progress("capture_cached")
+                return parsed
             data = pytesseract.image_to_data(
                 image, lang="eng", config="--psm 11", output_type=Output.DICT, timeout=10,
             )
             parsed = parse_character_cards(data, image.width, image.height, image)
+            self._capture_cache = (exact, {
+                k: v for k, v in parsed.items() if k != "image"} | {"ocr_data": data})
             parsed.update({
                 "image": image,
                 "fingerprint": _fingerprint(image),
@@ -343,6 +375,7 @@ class CharacterSwitcher:
     ) -> dict:
         if float(line.get("confidence") or 0) < self.confidence_floor:
             raise RuntimeError(f"{action} stopped: OCR confidence was below the safety threshold.")
+        self._progress("tap")
         image = inspection["image"]
         x = max(0, min(image.width - 1, int(line["left"]) + int(line["width"]) // 2))
         y = max(0, min(image.height - 1, int(line["top"]) + int(line["height"]) // 2))
@@ -889,21 +922,23 @@ class CharacterSwitcher:
         exit-game prompt met while waiting is Cancelled, never OK'd.
         Returns the proving inspection, or None on timeout.
         """
-        waited = 0.0
+        # Wall deadline includes capture/OCR time. Counting only sleep
+        # made a 5s wait run 25s+ at 2s per capture (2027-01-02).
+        deadline_at = time.monotonic() + max(0.0, float(timeout))
         current = inspection
         exit_dismissals = 0
         while True:
+            self._progress("wait_scene")
             if self._looks_like_exit_prompt(current) and exit_dismissals < 2:
                 exit_dismissals += 1
                 current = self._dismiss_exit_prompt(current, adb_path, adb_serial)
                 continue
             if predicate(current):
                 return current
-            if waited >= timeout:
+            remaining = deadline_at - time.monotonic()
+            if remaining <= 0:
                 return None
-            step = min(0.4, timeout - waited)
-            self._sleep(step)
-            waited += step
+            self._sleep(min(0.25, remaining))
             current = self._capture("character-switch", adb_path, adb_serial)
 
     def _wait_for_control(self, inspection, resolver, adb_path, adb_serial,
@@ -915,10 +950,11 @@ class CharacterSwitcher:
         wait, so a tap never lands mid-animation on a guessed point
         while the real labelled control was about to appear.
         """
-        waited = 0.0
+        deadline_at = time.monotonic() + max(0.0, float(timeout))
         current = inspection
         exit_dismissals = 0
         while True:
+            self._progress("wait_control")
             if self._looks_like_exit_prompt(current) and exit_dismissals < 2:
                 exit_dismissals += 1
                 current = self._dismiss_exit_prompt(current, adb_path, adb_serial)
@@ -926,26 +962,27 @@ class CharacterSwitcher:
             control = resolver(current)
             if not str(control.get("match_method") or "").startswith("fixed_"):
                 return current, control
-            if waited >= timeout:
+            remaining = deadline_at - time.monotonic()
+            if remaining <= 0:
                 return current, control
-            step = min(0.4, timeout - waited)
-            self._sleep(step)
-            waited += step
+            self._sleep(min(0.25, remaining))
             current = self._capture("character-switch", adb_path, adb_serial)
 
     def _wait_for_hud(self, instance_id, adb_path, adb_serial, timeout=5.0):
         """Poll for a stable Nest HUD; return as soon as it verifies."""
-        waited = 0.0
+        deadline_at = time.monotonic() + max(0.0, float(timeout))
         exit_dismissals = 0
         hud = self._capture(instance_id, adb_path, adb_serial)
-        while not self._looks_like_hud(hud) and waited < timeout:
+        while not self._looks_like_hud(hud):
+            self._progress("wait_hud")
             if self._looks_like_exit_prompt(hud) and exit_dismissals < 2:
                 exit_dismissals += 1
                 hud = self._dismiss_exit_prompt(hud, adb_path, adb_serial)
                 continue
-            step = min(1.0, timeout - waited)
-            self._sleep(step)
-            waited += step
+            remaining = deadline_at - time.monotonic()
+            if remaining <= 0:
+                break
+            self._sleep(min(0.4, remaining))
             hud = self._capture(instance_id, adb_path, adb_serial)
         return hud
 
@@ -1064,6 +1101,7 @@ class CharacterSwitcher:
         reached_bottom = False
         no_progress_scrolls = 0
         for _ in range(limit):
+            self._progress("scan_roster")
             before_count = len(discovered)
             parsed = parse_character_cards(
                 self._ocr_data_from_inspection(inspection),
@@ -1259,7 +1297,8 @@ class CharacterSwitcher:
             inspection = self._tap_line(adb_path, adb_serial, fresh, name_line, "Character card")
             dialog = self._wait_for_scene(
                 inspection,
-                lambda frame: target_name in str(frame.get("text") or "")
+                lambda frame: target_name.casefold() in re.sub(
+                    r"\s+", " ", str(frame.get("text") or "")).casefold()
                 and bool(self._tokens(frame).intersection({"switch", "confirm"})),
                 adb_path, adb_serial, timeout=5.0)
             if dialog is None:

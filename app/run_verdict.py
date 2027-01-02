@@ -255,12 +255,35 @@ _heartbeats: dict[str, dict] = {}
 
 
 def beat(run_key: str, step: str, detail: str = "") -> None:
+    """Record real progress. Age is time since last progress, never
+    time since the step started: a healthy 70s roster scan beats on
+    every capture and must not read as stalled at 45s (2027-01-02)."""
+    now = time.monotonic()
     with _lock:
+        entry = _heartbeats.get(str(run_key)) or {}
+        same_step = entry.get("step") == str(step)[:120]
         _heartbeats[str(run_key)] = {
             "step": str(step)[:120], "detail": str(detail)[:240],
-            "at": time.monotonic(),
+            "at": now,
+            "step_started_at": entry.get("step_started_at", now) if same_step else now,
+            "progress_count": int(entry.get("progress_count") or 0) + 1,
             "wall": datetime.now(timezone.utc).isoformat(),
         }
+
+
+_fenced: dict[str, str] = {}
+
+
+def fence_run(run_key: str, reason: str) -> None:
+    """Terminal fence: watchdog already failed this run; a late zombie
+    finish can never write a PASS verdict or proof streak."""
+    with _lock:
+        _fenced[str(run_key)] = str(reason)[:240]
+
+
+def fenced_reason(run_key: str) -> str | None:
+    with _lock:
+        return _fenced.get(str(run_key))
 
 
 def heartbeat(run_key: str) -> dict | None:
@@ -268,7 +291,10 @@ def heartbeat(run_key: str) -> dict | None:
         entry = dict(_heartbeats.get(str(run_key)) or {})
     if not entry:
         return None
-    entry["age_seconds"] = max(0.0, time.monotonic() - entry.pop("at"))
+    now = time.monotonic()
+    entry["age_seconds"] = max(0.0, now - entry.pop("at"))
+    started = entry.pop("step_started_at", now)
+    entry["step_age_seconds"] = max(0.0, now - started)
     entry["stalled"] = entry["age_seconds"] > HEARTBEAT_STALL_SECONDS
     return entry
 
@@ -276,6 +302,7 @@ def heartbeat(run_key: str) -> dict | None:
 def clear_heartbeat(run_key: str) -> None:
     with _lock:
         _heartbeats.pop(str(run_key), None)
+        _fenced.pop(str(run_key), None)
 
 
 def parse_diamonds(text: object) -> int | None:
@@ -348,13 +375,18 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
     delta = (diamonds_after - diamonds_before
              if diamonds_before is not None and diamonds_after is not None else None)
     verdict = "pass" if outcome == "success" else "fail"
+    fence = fenced_reason(instance_id) or result.get("fenced_reason")
+    if fence:
+        verdict, label = "fail", "routine_timeout_no_heartbeat"
     action_count, skipped, productive = _action_evidence(result)
     requirement, productive_met, attempted = productive_requirement(
         routine_key, result)
     verified_noop = _verified_noop(result) and not productive_met
     streak_neutral = False
     counts_toward_proof = False
-    if verdict == "pass" and _capture_truncated(result, label):
+    if fence:
+        pass  # fenced terminal already decided; never PASS, streak 0
+    elif verdict == "pass" and _capture_truncated(result, label):
         verdict, label = "fail", CAPTURE_TRUNCATED_LABEL
     elif verdict == "pass" and delta is not None and delta < 0:
         verdict, label = "fail", "diamond_delta_negative"
