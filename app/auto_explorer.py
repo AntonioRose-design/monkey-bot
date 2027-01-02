@@ -1267,8 +1267,28 @@ def alliance_tech_screen_proof(
         evidences.append("tech_tree_tabs")
     if re.search(r"\bhot\b", haystack) and "alliance expansion" in haystack:
         evidences.append("hot_tech_node")
+    # Diagnostic 2027-01-02 Alliance 70s: the proven tech screen OCR'd
+    # Alliance / Alliance Tech / War / Construction / Close / Food /
+    # Water with no Recommended or Donate label, and destination proof
+    # failed on title alone. War+Construction are the tech category
+    # tabs and Food+Water the paired resource costs. The set proves
+    # only as a set: a hub frame can carry the Alliance Tech tile plus
+    # a Food/Water resource bar, so title plus one pair is never
+    # enough. Donating still needs its own exact safe Donate control
+    # and outcome evidence; this only proves the destination.
+    if re.search(r"\bwar\b", haystack) \
+            and re.search(r"\bconstruction\b", haystack):
+        evidences.append("tech_category_tabs")
+    if re.search(r"\bfood\b", haystack) \
+            and re.search(r"\bwater\b", haystack):
+        evidences.append("tech_resource_pair")
+    diagnostic_set = {"tech_category_tabs", "tech_resource_pair"} \
+        <= set(evidences)
+    classic = [e for e in evidences if e not in (
+        "alliance_tech_title", "tech_category_tabs", "tech_resource_pair")]
     return {
-        "proven": "alliance_tech_title" in evidences and len(evidences) >= 2,
+        "proven": "alliance_tech_title" in evidences
+        and bool(classic or diagnostic_set),
         "evidences": evidences,
     }
 

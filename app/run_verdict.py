@@ -285,11 +285,13 @@ def beat(run_key: str, step: str, detail: str = "") -> None:
     Beats are tied to work, never a dumb timer, so a truly hung thread
     still stalls.
     """
+    now = time.monotonic()
     with _lock:
         previous = _heartbeats.get(str(run_key)) or {}
         _heartbeats[str(run_key)] = {
             "step": str(step)[:120], "detail": str(detail)[:240],
-            "at": time.monotonic(),
+            "at": now,
+            "first_at": previous.get("first_at", now),
             "wall": datetime.now(timezone.utc).isoformat(),
             "progress": int(previous.get("progress") or 0) + 1,
         }
@@ -302,9 +304,13 @@ def mark_terminal_timeout(run_key: str, reason: str) -> None:
     success must never emit PASS or earn streak/proof credit.
     """
     with _lock:
+        existing = _terminal_timeouts.get(str(run_key))
+        if existing is not None:
+            return
         _terminal_timeouts[str(run_key)] = {
             "reason": str(reason)[:240], "at": time.monotonic(),
             "wall": datetime.now(timezone.utc).isoformat(),
+            "verdict_claimed": False,
         }
 
 
@@ -323,12 +329,67 @@ def consume_terminal_timeout(run_key: str, started_monotonic=None):
         return _terminal_timeouts.pop(str(run_key), None)
 
 
+def terminal_fence(run_key: str) -> dict | None:
+    """Peek at the terminal fence without consuming it."""
+    with _lock:
+        entry = _terminal_timeouts.get(str(run_key))
+        return dict(entry) if entry else None
+
+
+def claim_terminal_verdict(run_key: str) -> bool:
+    """True for the one caller allowed to emit the terminal verdict.
+
+    No fence: normal single emit. Fenced: the watchdog (at quarantine
+    time) or the late child, whoever claims first emits; the other
+    suppresses its duplicate, so a fenced run ends exactly once.
+    """
+    with _lock:
+        entry = _terminal_timeouts.get(str(run_key))
+        if entry is None:
+            return True
+        if entry.get("verdict_claimed"):
+            return False
+        entry["verdict_claimed"] = True
+        return True
+
+
+def save_terminal_screenshot(run_id, image, *, root: Path | None = None):
+    """Persist the terminal frame so every verdict carries a screenshot.
+
+    Returns (name, sha256) or (None, None) when no frame exists: an
+    explicit unknown, never a fake reference. Best-effort, never raises.
+    """
+    if image is None:
+        return None, None
+    try:
+        base = (root or Path(__file__).resolve().parents[1]) \
+            / "logs" / "verdicts"
+        base.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_",
+                      str(run_id or "run")) + "_frame.png"
+        frame = image
+        width = float(getattr(image, "width", 0) or 0)
+        height = float(getattr(image, "height", 0) or 0)
+        if width > 960 and height > 0 and hasattr(image, "resize"):
+            frame = image.resize((960, max(1, int(height * 960 / width))))
+        frame.save(base / name, format="PNG")
+        digest = hashlib.sha256((base / name).read_bytes()).hexdigest()
+        return name, digest
+    except Exception:
+        return None, None
+
+
 def heartbeat(run_key: str) -> dict | None:
     with _lock:
         entry = dict(_heartbeats.get(str(run_key)) or {})
     if not entry:
         return None
-    entry["age_seconds"] = max(0.0, time.monotonic() - entry.pop("at"))
+    at = entry.pop("at")
+    first_at = entry.pop("first_at", at)
+    entry["age_seconds"] = max(0.0, time.monotonic() - at)
+    entry["elapsed_seconds"] = max(0.0, time.monotonic() - first_at)
+    entry["stall_budget_seconds"] = HEARTBEAT_STALL_SECONDS
+    entry["progress_count"] = int(entry.get("progress") or 0)
     entry["stalled"] = entry["age_seconds"] > HEARTBEAT_STALL_SECONDS
     return entry
 
@@ -408,13 +469,21 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
     delta = (diamonds_after - diamonds_before
              if diamonds_before is not None and diamonds_after is not None else None)
     verdict = "pass" if outcome == "success" else "fail"
+    terminal_reason = str(
+        result.get("terminal_timeout_reason") or label or "")
+    if terminal_reason not in ("routine_timeout_no_heartbeat",
+                               "routine_deadline"):
+        terminal_reason = "routine_timeout_no_heartbeat"
     terminal_timeout = bool(
         result.get("terminal_timeout") is True
-        or str(label or "") == "routine_timeout_no_heartbeat")
+        or str(label or "") in ("routine_timeout_no_heartbeat",
+                                "routine_deadline"))
+    late_outcome = None
     if terminal_timeout:
         # Late completion after a terminal watchdog timeout/quarantine
         # is a failure forever: no PASS, no streak, no proof credit.
-        verdict, label = "fail", "routine_timeout_no_heartbeat"
+        late_outcome = verdict
+        verdict, label = "fail", terminal_reason
     action_count, skipped, productive = _action_evidence(result)
     requirement, productive_met, attempted = productive_requirement(
         routine_key, result)
@@ -463,6 +532,8 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "duration_s": round((duration_ms or 0) / 1000, 1),
         "diamonds_before": diamonds_before, "diamonds_after": diamonds_after,
         "diamonds_delta": delta, "screenshot": shot,
+        "screenshot_state": ("captured" if shot else "unknown_no_frame"),
+        "screenshot_sha256": result.get("screenshot_sha256"),
         "last_step": last_step, "streak_after": streak_after,
         "action_count": action_count, "skipped": skipped,
         "verified_noop": verified_noop,
@@ -479,6 +550,8 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "timing": timing_info.get("timing") or {},
         "blocked_then_recovered": blocked_recovered,
         "terminal_timeout": terminal_timeout,
+        "quarantined": terminal_timeout,
+        "late_outcome": late_outcome,
         "proven": counts_toward_proof and streak_after >= PROVEN_STREAK,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "delivery": ({"state": "pending"}

@@ -431,7 +431,8 @@ def classify_failure(error: str) -> str:
         return "transient"
     # A routine deadline / cancellation tapped nothing extra; retrying
     # with backoff on a fresh session is the designed recovery.
-    if "routine deadline exceeded" in text or "routine cancelled" in text:
+    if "routine deadline exceeded" in text or "routine cancelled" in text \
+            or "routine_timeout_no_heartbeat" in text:
         return "transient"
     # Reassurances like "no premium spend was attempted" are not safety blocks.
     text = re.sub(r"\bno\b[^.;]*(spend|purchase|tap)[^.;]*", "", text)
@@ -1365,12 +1366,18 @@ class DirectADBExecutor:
                 instance_id, started_monotonic=_started_monotonic)
         except Exception:
             _terminal = None
+        _terminal_claimed = bool(
+            _terminal and _terminal.get("verdict_claimed"))
         if _terminal:
             metadata["terminal_timeout"] = True
             metadata["terminal_timeout_reason"] = _terminal.get("reason")
             if outcome == "success":
                 outcome = "failure"
-            kwargs["failure_code"] = "routine_timeout_no_heartbeat"
+            kwargs["failure_code"] = (
+                _terminal.get("reason")
+                if _terminal.get("reason") in (
+                    "routine_timeout_no_heartbeat", "routine_deadline")
+                else "routine_timeout_no_heartbeat")
         # Verdict screenshot from the freshest frame this run captured.
         # Scan/switch frames live on the switcher and are remembered
         # into _last_inspections by their executors; alliance and all
@@ -1379,22 +1386,19 @@ class DirectADBExecutor:
         # execute() pops _last_inspections at run start.
         if not metadata.get("screenshot"):
             try:
+                from .run_verdict import save_terminal_screenshot
                 _frame = (getattr(self, "_last_inspections", {}) or {}).get(instance_id) or {}
                 _image = _frame.get("image") if isinstance(_frame, dict) else None
-                if _image is not None:
-                    from pathlib import Path as _Path
-                    import re as _re
-                    _base = _Path(__file__).resolve().parents[1] / "logs" / "verdicts"
-                    _base.mkdir(parents=True, exist_ok=True)
-                    _name = _re.sub(r"[^A-Za-z0-9_.-]", "_",
-                                    str(context.get("run_id") or "run")) + "_frame.png"
-                    _shot = _image
-                    if getattr(_shot, "width", 0) > 960:
-                        _shot = _shot.resize((960, max(1, int(_shot.height * 960 / _shot.width))))
-                    _shot.save(_base / _name)
+                _name, _digest = save_terminal_screenshot(
+                    context.get("run_id"), _image)
+                if _name:
                     metadata["screenshot"] = _name
+                    metadata["screenshot_sha256"] = _digest
             except Exception:
                 pass
+        metadata["screenshot_state"] = (
+            "captured" if metadata.get("screenshot")
+            else "unknown_no_frame")
         try:
             from .run_verdict import build_verdict, clear_heartbeat, emit_verdict, heartbeat
             hb = heartbeat(instance_id) or {}
@@ -1411,7 +1415,14 @@ class DirectADBExecutor:
             _finalize_chain()
             verdict["evidence_chain"] = _chain
             metadata["verdict"] = verdict
-            emit_verdict(verdict)
+            metadata["screenshot"] = verdict.get("screenshot")
+            metadata["screenshot_state"] = verdict.get("screenshot_state")
+            # Exactly one terminal verdict: if the watchdog already
+            # emitted at quarantine time, this late finish suppresses
+            # its duplicate and cannot overwrite the timeout row
+            # (finish only closes a still-running row).
+            if not _terminal_claimed:
+                emit_verdict(verdict)
             clear_heartbeat(instance_id)
         except Exception:
             _finalize_chain()
@@ -1421,6 +1432,59 @@ class DirectADBExecutor:
             dismissal_count=context.get("dismissal_count", 0),
             metadata=metadata, **kwargs,
         )
+
+    def _emit_terminal_timeout_verdict(self, instance_id: str,
+                                       routine_key: str, label: str,
+                                       duration_ms: int) -> bool:
+        """Watchdog terminal verdict, emitted once at quarantine time.
+
+        Fence first, claim the single emit, persist the terminal
+        screenshot from the freshest frame, and finish the run row as
+        timeout so the streak resets even if the child thread never
+        returns. The child's late finish is then fenced: it cannot
+        PASS, re-emit, or overwrite the timeout row. Delivery follows
+        the verdict outbox (enrolled only; otherwise honest
+        not_configured). No active context: no claim, the child emits.
+        """
+        try:
+            from .run_verdict import (
+                build_verdict, claim_terminal_verdict, emit_verdict,
+                heartbeat, mark_terminal_timeout,
+                save_terminal_screenshot)
+            mark_terminal_timeout(instance_id, label)
+            context = self._active_telemetry_context(instance_id)
+            if not context:
+                return False
+            if not claim_terminal_verdict(instance_id):
+                return False
+            frame = (getattr(self, "_last_inspections", {}) or {}).get(
+                str(instance_id)) or {}
+            shot, digest = save_terminal_screenshot(
+                context.get("run_id"),
+                frame.get("image") if isinstance(frame, dict) else None)
+            metadata = {"screenshot": shot, "screenshot_sha256": digest,
+                        "screenshot_state": ("captured" if shot
+                                             else "unknown_no_frame"),
+                        "label": label, "quarantined": True,
+                        "terminal_timeout": True,
+                        "terminal_timeout_reason": label}
+            verdict = build_verdict(
+                run_id=context.get("run_id"), routine_key=routine_key,
+                instance_id=instance_id, outcome="timeout", label=label,
+                duration_ms=duration_ms, result=metadata,
+                screenshot_path=shot,
+                last_step=(heartbeat(instance_id) or {}).get("step"))
+            metadata["verdict"] = verdict
+            emit_verdict(verdict)
+            safe_finish_routine_run(
+                context.get("run_id"), "timeout",
+                duration_ms=duration_ms, metadata=metadata,
+                failure_code=label, failure_class="transient",
+                error=f"[{label}] terminal timeout; slot quarantined.")
+            return True
+        except Exception:
+            log.debug("Terminal timeout verdict skipped", exc_info=True)
+            return False
 
     # -- Routine deadlines / cancellation ------------------------------
     # One DeadlineContext per active run, checked at capture / tap /
@@ -5584,8 +5648,10 @@ class DirectADBExecutor:
                     "[alliance_tech_destination_unverified] Alliance Tech "
                     "tile was tapped but the Alliance Tech screen was not "
                     "proven (expected Alliance Tech title plus "
-                    "Recommended/Donate/contribution evidence; observed "
-                    f"{_observed(inspection)}). Donation was not attempted.")
+                    "Recommended/Donate/contribution evidence, or "
+                    "War+Construction tabs with Food+Water resource pair; "
+                    f"observed {_observed(inspection)}). "
+                    "Donation was not attempted.")
         # Recommended tab / HOT node only when no donate control is
         # visible yet and the daily limit is not already reached
         # (verified no-op: tapping on a limit-reached screen is
@@ -5603,13 +5669,21 @@ class DirectADBExecutor:
                     instance_id, routine_label, adb_path, adb_serial,
                     inspection, recommended, taps, stop_event,
                 )
+                if not _proof(inspection)["proven"]:
+                    inspection = self._wait_destination(
+                        instance_id, adb_path, adb_serial, inspection,
+                        lambda frame: _proof(frame)["proven"],
+                        timeout=4.0,
+                        description="alliance_tech_recommended_destination",
+                        stop_event=stop_event)
                 proof = _proof(inspection)
                 if not proof["proven"]:
                     raise RuntimeError(
                         "[alliance_tech_destination_unverified] Recommended/HOT "
                         "tap left the proven Alliance Tech screen (expected "
                         "Alliance Tech screen; observed "
-                        f"{_observed(inspection)}).")
+                        f"{_observed(inspection)}). "
+                        "Donation was not attempted.")
         donations = 0
         outcome_evidences: list[str] = []
         already_done = alliance_tech_already_done(
@@ -10439,7 +10513,7 @@ class DirectADBExecutor:
         return {"executor": "deep_tally_state_machine", **result}
 
     def _auto_label_failure(self, task: dict, instance: dict, error: str,
-                            failure_code: str, failure_class: str) -> None:
+                            failure_code: str, failure_class: str):
         """AUTOMATIC Jungle Vision failure labeling; no manual step.
 
         Every routine failure that reaches execute() is labeled into the
@@ -10513,8 +10587,10 @@ class DirectADBExecutor:
                     "Auto-labeled %s failure [%s] scene=%s label=%s%s",
                     routine_key, failure_code, scene, record.get("id"),
                     " (duplicate)" if record.get("duplicate") else "")
+            return record
         except Exception:
             log.debug("Automatic failure labeling skipped", exc_info=True)
+        return None
 
     def execute(self, task: dict, instance: dict, options: dict, stop_event: threading.Event | None = None, rules: dict | None = None) -> dict:
         """Execute one routine with structured run telemetry around it.
@@ -10574,21 +10650,29 @@ class DirectADBExecutor:
                             "failure_code": failure_code_for(
                                 str(exc), failure_class)},
                 )
+            _label = self._auto_label_failure(
+                task, instance, str(exc),
+                failure_code_for(str(exc), failure_class), failure_class)
             self._finish_telemetry_run(
                 context, outcome_for_failure(str(exc), failure_class),
                 failure_class=failure_class,
                 failure_code=failure_code_for(str(exc), failure_class),
                 error=str(exc),
+                metadata={
+                    "auto_failure_screenshot":
+                        (_label or {}).get("screenshot"),
+                    "auto_failure_label": (_label or {}).get("id")},
             )
-            self._auto_label_failure(
-                task, instance, str(exc),
-                failure_code_for(str(exc), failure_class), failure_class)
             _unregister_deadline()
             raise
         if isinstance(result, dict) and result.get("success") is False:
             error = str(result.get("reason") or "Routine reported failure without a reason.")
             failure_class = classify_failure(error)
             code = failure_code_for(error, failure_class)
+            _label = self._auto_label_failure(
+                task, instance, error,
+                code if code != "unknown" else "routine_reported_failure",
+                failure_class)
             self._finish_telemetry_run(
                 context, outcome_for_failure(error, failure_class),
                 failure_class=failure_class,
@@ -10596,12 +10680,11 @@ class DirectADBExecutor:
                 error=error,
                 metadata={"executor": result.get("executor"),
                           "label": result.get("label"),
+                          "auto_failure_screenshot":
+                              (_label or {}).get("screenshot"),
+                          "auto_failure_label": (_label or {}).get("id"),
                           **proof_evidence_metadata(result)},
             )
-            self._auto_label_failure(
-                task, instance, error,
-                code if code != "unknown" else "routine_reported_failure",
-                failure_class)
         else:
             metadata = {}
             if isinstance(result, dict):
@@ -11769,7 +11852,8 @@ class DirectRuntimeManager:
         child thread exits.
         """
         from .routine_deadlines import (
-            RoutineDeadlineError, resolve_deadline_seconds,
+            RoutineDeadlineError, RoutineStallError,
+            resolve_deadline_seconds,
         )
         routine_key = str(context["task"]["routine_key"])
         deadline_seconds = resolve_deadline_seconds(
@@ -11791,12 +11875,16 @@ class DirectRuntimeManager:
             target=_child, name=f"monkey-routine-{instance_id[:8]}",
             daemon=True)
         thread.start()
-        # Heartbeat watchdog: poll, log progress, stall = named terminal.
-        _watch_deadline = time.monotonic() + deadline_seconds + self.deadline_grace_seconds
+        # Heartbeat watchdog: 1s poll, log only on progress change,
+        # stall (no completed substep in 45s) = named terminal. The
+        # stall budget is not the routine deadline: a progressing
+        # routine runs to its deadline, however long that is.
+        _watch_started = time.monotonic()
+        _watch_deadline = _watch_started + deadline_seconds + self.deadline_grace_seconds
         _stalled = False
         _last_progress = -1
         while thread.is_alive() and time.monotonic() < _watch_deadline:
-            thread.join(timeout=max(0.05, min(5.0, _watch_deadline - time.monotonic())))
+            thread.join(timeout=max(0.05, min(1.0, _watch_deadline - time.monotonic())))
             try:
                 from .run_verdict import heartbeat as _hb
                 _entry = _hb(instance_id)
@@ -11804,12 +11892,14 @@ class DirectRuntimeManager:
                     _progress = int(_entry.get("progress") or 0)
                     if _progress != _last_progress:
                         _last_progress = _progress
+                        record_execution_log(instance_id, routine_key, "INFO",
+                            f"HEARTBEAT {routine_key} step={_entry.get('step')} "
+                            f"age={_entry.get('age_seconds',0):.0f}s "
+                            f"elapsed={_entry.get('elapsed_seconds',0):.0f}s "
+                            f"progress={_progress} detail={_entry.get('detail') or ''}")
                     elif _entry.get("stalled"):
                         _stalled = True
                         break
-                    record_execution_log(instance_id, routine_key, "INFO",
-                        f"HEARTBEAT {routine_key} step={_entry.get('step')} "
-                        f"age={_entry.get('age_seconds',0):.0f}s progress={_progress} detail={_entry.get('detail') or ''}")
             except Exception:
                 pass
         if _stalled and thread.is_alive():
@@ -11823,14 +11913,24 @@ class DirectRuntimeManager:
                 cancel(instance_id, "routine_timeout_no_heartbeat")
             with self._lock:
                 self._quarantine[str(instance_id)] = (thread, time.monotonic(), task_id)
+            # Fence + single terminal verdict now: late success is
+            # quarantined, streak resets, screenshot is captured from
+            # the freshest frame, delivery follows the verdict outbox.
+            _emit = getattr(self.executor,
+                            "_emit_terminal_timeout_verdict", None)
+            if callable(_emit):
+                _emit(instance_id, routine_key,
+                      "routine_timeout_no_heartbeat",
+                      int((time.monotonic() - _watch_started) * 1000))
             record_execution_log(instance_id, routine_key, "ERROR",
-                "[routine_timeout_no_heartbeat] No heartbeat for 45s; run terminally "
-                "failed, slot quarantined, emulator not closed.")
-            raise RoutineDeadlineError(routine_key, 45.0, 45.0)
+                "[routine_timeout_no_heartbeat] No progress heartbeat "
+                "for 45s; run terminally failed, slot quarantined, "
+                "emulator not closed.")
+            raise RoutineStallError(routine_key, 45.0, deadline_seconds)
         if thread.is_alive():
             try:
                 from .run_verdict import mark_terminal_timeout
-                mark_terminal_timeout(instance_id, "routine_timeout_no_heartbeat")
+                mark_terminal_timeout(instance_id, "routine_deadline")
             except Exception:
                 pass
             cancel = getattr(self.executor, "cancel_routine", None)
@@ -11841,6 +11941,11 @@ class DirectRuntimeManager:
             with self._lock:
                 self._quarantine[str(instance_id)] = (
                     thread, time.monotonic(), task_id)
+            _emit = getattr(self.executor,
+                            "_emit_terminal_timeout_verdict", None)
+            if callable(_emit):
+                _emit(instance_id, routine_key, "routine_deadline",
+                      int((time.monotonic() - _watch_started) * 1000))
             record_execution_log(
                 instance_id, "Direct ADB Runtime", "WARN",
                 f"Routine {routine_key} exceeded its "
