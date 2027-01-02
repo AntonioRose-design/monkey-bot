@@ -396,7 +396,7 @@ class AutoCaptureTests(unittest.TestCase):
         # call time, not a stale imported reference.
         captured = {}
 
-        def fake_emit(verdict, **kw):
+        def fake_emit(verdict):
             captured.update(verdict)
             return verdict
 
@@ -405,8 +405,7 @@ class AutoCaptureTests(unittest.TestCase):
                 run_id="run-12", routine_key="alliance_tasks",
                 instance_id="oz", outcome="success", label="ok",
                 duration_ms=500, result=dict(RESULT),
-                identity_evidence=OZ, root=self.tmp,
-                async_drain=False)
+                identity_evidence=OZ)
         self.assertEqual(captured["run_id"], "run-12")
         self.assertEqual(out["run_id"], "run-12")
 

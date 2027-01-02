@@ -36,8 +36,15 @@ def capture_terminal(*, run_id, routine_key, instance_id, outcome,
             identity_evidence=identity_evidence)
         if before_emit is not None:
             before_emit(verdict)
-        return run_verdict.emit_verdict(
-            verdict, root=root, opener=opener,
-            async_drain=async_drain)
+        # Only non-default emit options are passed, so the runtime
+        # call shape stays emit_verdict(verdict) exactly as before.
+        emit_kwargs = {}
+        if root is not None:
+            emit_kwargs["root"] = root
+        if opener is not None:
+            emit_kwargs["opener"] = opener
+        if not async_drain:
+            emit_kwargs["async_drain"] = async_drain
+        return run_verdict.emit_verdict(verdict, **emit_kwargs)
     finally:
         run_verdict.clear_heartbeat(instance_id)
