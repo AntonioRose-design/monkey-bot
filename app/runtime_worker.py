@@ -1072,6 +1072,8 @@ class DirectADBExecutor:
         # Speed track: verified startup frame reused by the routine body's
         # first capture instead of paying a second screencap+OCR.
         self._startup_frames: dict[str, tuple[float, dict]] = {}
+        self._timing_recorders: dict[str, Any] = {}
+        self._isolation_frames: dict[str, tuple[float, dict, str]] = {}
         # Last captured frame per slot, for AUTOMATIC failure labeling:
         # every routine failure is labeled with this frame's scene/OCR.
         self._last_inspections: dict[str, dict] = {}
@@ -1355,6 +1357,44 @@ class DirectADBExecutor:
                 and _chain["timestamps"]["monotonic_ordered"])
 
         metadata["evidence_chain"] = _chain
+        # Terminal watchdog fence: a late child success after terminal
+        # timeout/quarantine must never PASS or earn streak credit.
+        try:
+            from .run_verdict import consume_terminal_timeout
+            _terminal = consume_terminal_timeout(
+                instance_id, started_monotonic=_started_monotonic)
+        except Exception:
+            _terminal = None
+        if _terminal:
+            metadata["terminal_timeout"] = True
+            metadata["terminal_timeout_reason"] = _terminal.get("reason")
+            if outcome == "success":
+                outcome = "failure"
+            kwargs["failure_code"] = "routine_timeout_no_heartbeat"
+        # Verdict screenshot from the freshest frame this run captured.
+        # Scan/switch frames live on the switcher and are remembered
+        # into _last_inspections by their executors; alliance and all
+        # other routines remember every inspection. Missing frame
+        # stays honest None, never a stale previous run frame because
+        # execute() pops _last_inspections at run start.
+        if not metadata.get("screenshot"):
+            try:
+                _frame = (getattr(self, "_last_inspections", {}) or {}).get(instance_id) or {}
+                _image = _frame.get("image") if isinstance(_frame, dict) else None
+                if _image is not None:
+                    from pathlib import Path as _Path
+                    import re as _re
+                    _base = _Path(__file__).resolve().parents[1] / "logs" / "verdicts"
+                    _base.mkdir(parents=True, exist_ok=True)
+                    _name = _re.sub(r"[^A-Za-z0-9_.-]", "_",
+                                    str(context.get("run_id") or "run")) + "_frame.png"
+                    _shot = _image
+                    if getattr(_shot, "width", 0) > 960:
+                        _shot = _shot.resize((960, max(1, int(_shot.height * 960 / _shot.width))))
+                    _shot.save(_base / _name)
+                    metadata["screenshot"] = _name
+            except Exception:
+                pass
         try:
             from .run_verdict import build_verdict, clear_heartbeat, emit_verdict, heartbeat
             hb = heartbeat(instance_id) or {}
@@ -1423,18 +1463,46 @@ class DirectADBExecutor:
         clock = getattr(self, "_clock", None)
         return clock() if callable(clock) else time.monotonic()
 
+    def _timing_recorder(self, instance_id: str):
+        recorders = getattr(self, "_timing_recorders", None)
+        if recorders is None:
+            recorders = self._timing_recorders = {}
+        return recorders.get(str(instance_id))
+
+    def _begin_timing(self, instance_id: str):
+        from .routine_timing import StepRecorder
+        recorder = StepRecorder(clock=self._now)
+        recorders = getattr(self, "_timing_recorders", None)
+        if recorders is None:
+            recorders = self._timing_recorders = {}
+        recorders[str(instance_id)] = recorder
+        return recorder
+
+    def _record_timing_step(self, instance_id, name, started, kind="tap"):
+        try:
+            from .run_verdict import beat as _beat
+            _beat(str(instance_id), str(name))
+        except Exception:
+            pass
+        recorder = self._timing_recorder(instance_id)
+        if recorder is not None:
+            recorder.record(name, started, kind)
+
     def _sleep_for(self, instance_id: str, seconds: float) -> None:
+        started = self._now()
         context = self._active_deadline(instance_id)
         if context is None:
             self._sleep(seconds)
         else:
             context.sleep(seconds, sleeper=self._sleep)
+        self._record_timing_step(instance_id, "sleep", started, "sleep")
 
     @staticmethod
     def _quiet_flags() -> int:
         return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
     def _tap(self, adb_path: str, adb_serial: str | int, x: int, y: int) -> None:
+        _tap_started = self._now()
         getattr(self, "_startup_frames", {}).clear()
         serial = (
             str(adb_serial).strip() if isinstance(adb_serial, str)
@@ -1455,6 +1523,18 @@ class DirectADBExecutor:
             stderr = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
             stdout = result.stdout.decode("utf-8", "replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
             raise RuntimeError((stderr or stdout or "ADB tap command failed.").strip()[:250])
+        for _iid, _device in list(getattr(self, "_active_devices", {}).items()):
+            if str(_device[1]) == serial:
+                _rec = self._timing_recorder(_iid)
+                try:
+                    from .run_verdict import beat as _beat
+                    _beat(str(_iid), "tap:adb")
+                except Exception:
+                    pass
+                if _rec is not None:
+                    _rec.mark_first_action()
+                    _rec.record("tap:adb", _tap_started, "tap")
+                break
 
     def _best_region(self, inspection: dict, labels: tuple[str, ...]) -> dict | None:
         choices = []
@@ -2159,6 +2239,8 @@ class DirectADBExecutor:
         run_finished telemetry detail.
         """
         try:
+            from .run_verdict import beat as _beat
+            _beat(str(instance_id), f"capture:{path}")
             total_ms = max(0, int((self._now() - started) * 1000))
             timing = {"capture_total": total_ms, "path": path}
             perception = inspection.get("perception") or {}
@@ -2174,14 +2256,26 @@ class DirectADBExecutor:
             entry["count"] += 1
             entry["total_ms"] += total_ms
             entry[path] = entry.get(path, 0) + 1
+            recorder = self._timing_recorder(instance_id)
+            if recorder is not None:
+                recorder.record(f"capture:{path}", started, "capture")
+                recorder.captures["full_ocr"] += 1
+                if inspection.get("cache_hit") or inspection.get("ocr_cache_hit"):
+                    recorder.captures["cache_hits"] += 1
+            if inspection.get("image") is not None and not inspection.get("cheap_fingerprint"):
+                from .character_switcher import cropped_fingerprint
+                inspection["cheap_fingerprint"] = cropped_fingerprint(
+                    inspection["image"])
         except Exception:
             pass
         return inspection
 
-    def _capture_fast_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
+    def _capture_fast_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str,
+                                     png: bytes | None = None) -> dict:
         """One ADB frame + singleton RapidOCR; avoid Brain/V3/V4 multi-pass preflight."""
         _started = self._now()
-        png = self.harvester._capture_png(adb_path, adb_serial)
+        if png is None:
+            png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
         inspection["_instance_id"] = str(instance_id)
         self._active_devices[str(instance_id)] = (str(adb_path), adb_serial)
@@ -2197,9 +2291,11 @@ class DirectADBExecutor:
             instance_id, self._annotate_perception(instance_id, inspection),
             path="fast", started=_started)
 
-    def _capture_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str) -> dict:
+    def _capture_inspection_raw(self, instance_id: str, adb_path: str, adb_serial: str,
+                                png: bytes | None = None) -> dict:
         _started = self._now()
-        png = self.harvester._capture_png(adb_path, adb_serial)
+        if png is None:
+            png = self.harvester._capture_png(adb_path, adb_serial)
         inspection = self.harvester.inspect_live_frame(instance_id, png)
         inspection["_instance_id"] = str(instance_id)
         self._active_devices[str(instance_id)] = (str(adb_path), adb_serial)
@@ -2703,6 +2799,182 @@ class DirectADBExecutor:
     # sleep) is the transition time on the success path.  Callers whose
     # predicate only needs OCR text/fingerprint should pass fast=True.
 
+    def _cheap_poll_capture(self, instance_id, adb_path, adb_serial,
+                            *, fast, state):
+        """Wait poll: cheap cropped fingerprint first, OCR only on change.
+
+        First poll is a normal full/fast inspection. Later polls take
+        one ADB frame and hash cropped bands; unchanged returns the
+        last inspection (predicate result is already known, no OCR
+        spent), changed builds the inspection from that same PNG
+        (no duplicate ADB capture). Falls back to normal captures
+        when the harvester cannot capture or tests patch the seams.
+        """
+        normal = (self._capture_fast_inspection if fast
+                  else self._capture_inspection)
+        if state.get("last") is None or not hasattr(getattr(self, "harvester", None), "_capture_png") \
+                or "_capture_inspection" in self.__dict__ \
+                or "_capture_fast_inspection" in self.__dict__:
+            inspection = normal(instance_id, adb_path, adb_serial)
+            state["last"] = inspection
+            return inspection
+        started = self._now()
+        png = self.harvester._capture_png(adb_path, adb_serial)
+        from io import BytesIO
+        from PIL import Image
+        with Image.open(BytesIO(png)) as opened:
+            opened.load()
+            image = opened.convert("RGB")
+        from .character_switcher import cropped_fingerprint
+        cheap_fp = cropped_fingerprint(image)
+        recorder = self._timing_recorder(instance_id)
+        if recorder is not None:
+            recorder.captures["cheap_poll"] += 1
+            self._record_timing_step(instance_id, "capture:cheap_poll", self._now(), "capture")
+            recorder.record("capture:cheap_poll", started, "capture")
+        last = state["last"]
+        if cheap_fp and cheap_fp == last.get("cheap_fingerprint"):
+            return last
+        raw = (self._capture_fast_inspection_raw if fast
+               else self._capture_inspection_raw)
+        inspection = raw(instance_id, adb_path, adb_serial, png=png)
+        inspection["cheap_fingerprint"] = cheap_fp
+        if str(instance_id) not in self._popup_capture_guard:
+            inspection = self._apply_popup_interrupter(
+                instance_id, adb_path, adb_serial, inspection,
+                capture_raw=self._capture_inspection_raw)
+        inspection = self._remember_inspection(instance_id, inspection)
+        state["last"] = inspection
+        return inspection
+
+    def _capture_when_stable(self, instance_id, adb_path, adb_serial,
+                             before, cap_seconds, *, fast=False):
+        """Post-action capture with no fixed sleep floor.
+
+        Cheap cropped-fingerprint polls start immediately; full OCR
+        runs once, on the first stable frame (fingerprint repeats) or
+        at the cap, from that same PNG. Replaces sleep(settle)+capture
+        floors in arena/train/daily-login paths: evidence ready means
+        the scene stopped moving, not that a timer expired.
+        """
+        if not hasattr(getattr(self, "harvester", None), "_capture_png") \
+                or "_capture_inspection" in self.__dict__:
+            return (self._capture_fast_inspection if fast
+                    else self._capture_inspection)(
+                        instance_id, adb_path, adb_serial)
+        from io import BytesIO
+        from PIL import Image
+        from .character_switcher import cropped_fingerprint
+        waited = 0.0
+        last_fp = None
+        png = None
+        while True:
+            png = self.harvester._capture_png(adb_path, adb_serial)
+            with Image.open(BytesIO(png)) as opened:
+                opened.load()
+                image = opened.convert("RGB")
+            fp = cropped_fingerprint(image)
+            recorder = self._timing_recorder(instance_id)
+            if recorder is not None:
+                recorder.captures["cheap_poll"] += 1
+                self._record_timing_step(instance_id, "capture:cheap_poll", self._now(), "capture")
+            if fp and fp == last_fp:
+                break
+            last_fp = fp
+            if waited >= cap_seconds:
+                break
+            step = min(0.1, cap_seconds - waited)
+            self._sleep(step)
+            waited += step
+        raw = (self._capture_fast_inspection_raw if fast
+               else self._capture_inspection_raw)
+        inspection = raw(instance_id, adb_path, adb_serial, png=png)
+        inspection["cheap_fingerprint"] = last_fp
+        if str(instance_id) not in self._popup_capture_guard:
+            inspection = self._apply_popup_interrupter(
+                instance_id, adb_path, adb_serial, inspection,
+                capture_raw=self._capture_inspection_raw)
+        return self._remember_inspection(instance_id, inspection)
+
+    def _capture_after_change(self, instance_id, adb_path, adb_serial,
+                              before, cap_seconds, *, fast=False):
+        """Wait for a frame change on cheap polls; OCR once on change.
+
+        Sleep only while the cropped fingerprint is unchanged (0.1s
+        steps); at the cap, OCR the last frame so callers keep their
+        unchanged-frame failure semantics with fresh evidence.
+        """
+        if not hasattr(getattr(self, "harvester", None), "_capture_png") \
+                or "_capture_inspection" in self.__dict__:
+            return (self._capture_fast_inspection if fast
+                    else self._capture_inspection)(
+                        instance_id, adb_path, adb_serial)
+        from io import BytesIO
+        from PIL import Image
+        from .character_switcher import cropped_fingerprint
+        before_fp = (before or {}).get("cheap_fingerprint")
+        if not before_fp and (before or {}).get("image") is not None:
+            before_fp = cropped_fingerprint(before["image"])
+        waited = 0.0
+        png = None
+        fp = None
+        while True:
+            png = self.harvester._capture_png(adb_path, adb_serial)
+            with Image.open(BytesIO(png)) as opened:
+                opened.load()
+                fp = cropped_fingerprint(opened.convert("RGB"))
+            recorder = self._timing_recorder(instance_id)
+            if recorder is not None:
+                recorder.captures["cheap_poll"] += 1
+                self._record_timing_step(instance_id, "capture:cheap_poll", self._now(), "capture")
+            if fp and before_fp and fp != before_fp:
+                break
+            if waited >= cap_seconds:
+                break
+            step = min(0.1, cap_seconds - waited)
+            self._sleep(step)
+            waited += step
+        raw = (self._capture_fast_inspection_raw if fast
+               else self._capture_inspection_raw)
+        inspection = raw(instance_id, adb_path, adb_serial, png=png)
+        inspection["cheap_fingerprint"] = fp
+        if str(instance_id) not in self._popup_capture_guard:
+            inspection = self._apply_popup_interrupter(
+                instance_id, adb_path, adb_serial, inspection,
+                capture_raw=self._capture_inspection_raw)
+        return self._remember_inspection(instance_id, inspection)
+
+    def _wait_destination(self, instance_id, adb_path, adb_serial,
+                            current, predicate, *, timeout=4.0,
+                            description="destination", stop_event=None, fresh_first=False):
+        """Cheap poll destination proof; return last frame on timeout.
+
+        Alliance live 2027-01-02: destination unverified after one
+        fresh frame and a 2 poll wait, donation not attempted. A
+        loading destination now gets bounded cheap polls with full
+        OCR only on changed frames. Timeout returns the freshest
+        frame so callers fail closed with named evidence and zero
+        spend taps on an unproven destination.
+        """
+        try:
+            if not fresh_first and current is not None and predicate(current):
+                return current
+        except Exception:
+            pass
+        from .wait_for_condition import WaitTimeoutError
+        last = {"frame": current}
+        def _pred(frame):
+            last["frame"] = frame
+            return bool(predicate(frame))
+        try:
+            result = self._wait_for_condition(
+                instance_id, adb_path, adb_serial, _pred,
+                timeout=timeout, stop_event=stop_event,
+                description=description)
+            return getattr(result, "inspection", result)
+        except WaitTimeoutError:
+            return last["frame"] if last["frame"] is not None else current
+
     def _wait_for_condition(
         self, instance_id: str, adb_path: str, adb_serial: str,
         predicate, *, timeout: float = 8.0, stop_event=None,
@@ -2710,17 +2982,19 @@ class DirectADBExecutor:
         record_timeout: bool = True,
     ):
         from .wait_for_condition import WaitTimeoutError, wait_for_condition
-        capture = (
-            (lambda: self._capture_fast_inspection(instance_id, adb_path, adb_serial))
-            if fast else
-            (lambda: self._capture_inspection(instance_id, adb_path, adb_serial))
-        )
+        _poll_state: dict = {}
+        capture = lambda: self._cheap_poll_capture(
+            instance_id, adb_path, adb_serial, fast=fast, state=_poll_state)
+        _wait_started = self._now()
         try:
-            return wait_for_condition(
+            result = wait_for_condition(
                 capture, predicate, timeout=timeout, stop_event=stop_event,
                 deadline=self._active_deadline(instance_id),
-                clock=self._clock, sleep=self._sleep, description=description,
+                clock=getattr(self, "_clock", time.monotonic), sleep=getattr(self, "_sleep", time.sleep), description=description,
             )
+            self._record_timing_step(
+                instance_id, f"wait:{description}", _wait_started, "wait")
+            return result
         except WaitTimeoutError as exc:
             if not record_timeout:
                 raise
@@ -3345,6 +3619,8 @@ class DirectADBExecutor:
                 raise RuntimeError("Direct execution stopped by operator.")
             frame_a = self._capture_inspection(
                 instance_id, adb_path, adb_serial)
+            # Intentional evidence interval, not a settle floor: tile
+            # movement proof needs two frames separated in time.
             self._sleep(0.7)
             frame_b = self._capture_inspection(
                 instance_id, adb_path, adb_serial)
@@ -4425,12 +4701,8 @@ class DirectADBExecutor:
             stderr = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else str(result.stderr or "")
             stdout = result.stdout.decode("utf-8", "replace") if isinstance(result.stdout, bytes) else str(result.stdout or "")
             raise RuntimeError((stderr or stdout or "ADB scroll gesture failed.").strip()[:250])
-        after = self._capture_inspection(instance_id, adb_path, adb_serial)
-        _deadline = self._now() + 2.0
-        while (after["fingerprint"] == inspection["fingerprint"]
-               and self._now() < _deadline):
-            self._sleep(0.15)
-            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        after = self._capture_after_change(
+            instance_id, adb_path, adb_serial, inspection, 2.0)
         if after["fingerprint"] == inspection["fingerprint"]:
             return None
         record_execution_log(instance_id, routine_label, "INFO",
@@ -4495,12 +4767,8 @@ class DirectADBExecutor:
             raise RuntimeError(
                 (result.stderr or result.stdout or "ADB Society Simulation drag failed.").strip()[:250]
             )
-        after = self._capture_inspection(instance_id, adb_path, adb_serial)
-        _deadline = self._now() + 2.5
-        while (after.get("fingerprint") == inspection.get("fingerprint")
-               and self._now() < _deadline):
-            self._sleep(0.15)
-            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+        after = self._capture_after_change(
+            instance_id, adb_path, adb_serial, inspection, 2.5)
         if after.get("fingerprint") == inspection.get("fingerprint"):
             raise RuntimeError(
                 "Society Simulation board did not change after the verified merge gesture; stopping."
@@ -5305,9 +5573,11 @@ class DirectADBExecutor:
                 )
             proof = _proof(inspection)
             if not proof["proven"]:
-                # One fresh frame for a loading screen, then fail closed.
-                inspection = self._capture_inspection(
-                    instance_id, adb_path, adb_serial)
+                inspection = self._wait_destination(
+                    instance_id, adb_path, adb_serial, inspection,
+                    lambda frame: _proof(frame)["proven"],
+                    timeout=4.0, description="alliance_tech_destination",
+                    stop_event=stop_event)
                 proof = _proof(inspection)
             if not proof["proven"]:
                 raise RuntimeError(
@@ -5383,9 +5653,13 @@ class DirectADBExecutor:
             outcome = alliance_tech_donation_outcome(
                 before_text, after_text, inspection.get("regions", []))
             if not outcome["proven"]:
-                # One fresh frame: reward toast / counter may lag the tap.
-                inspection = self._capture_inspection(
-                    instance_id, adb_path, adb_serial)
+                inspection = self._wait_destination(
+                    instance_id, adb_path, adb_serial, inspection,
+                    lambda frame: alliance_tech_donation_outcome(
+                        before_text, str(frame.get("text") or ""),
+                        frame.get("regions", []))["proven"],
+                    timeout=3.0, description="alliance_tech_outcome",
+                    stop_event=stop_event)
                 outcome = alliance_tech_donation_outcome(
                     before_text, str(inspection.get("text") or ""),
                     inspection.get("regions", []))
@@ -5823,8 +6097,8 @@ class DirectADBExecutor:
                     after, taps, stop_event,
                 )
                 return after
-            self._sleep(1.0)
-            after = self._capture_inspection(instance_id, adb_path, adb_serial)
+            after = self._capture_when_stable(
+                instance_id, adb_path, adb_serial, after, 1.0)
         raise RuntimeError(
             f"{mode}: no verifiable result or next free-attempt screen appeared; further Arena taps were blocked."
         )
@@ -6048,12 +6322,13 @@ class DirectADBExecutor:
             if stop_event is not None and stop_event.is_set():
                 raise RuntimeError("Daily Login Rewards stopped by operator.")
 
-        def capture_fast():
+        def capture_fast(png=None):
             # Decode one screenshot and run RapidOCR once. Skip per-region
             # template scoring, temporal polling and semantic graph checks.
             from io import BytesIO
             from PIL import Image
-            png = self.harvester._capture_png(adb_path, adb_serial)
+            if png is None:
+                png = self.harvester._capture_png(adb_path, adb_serial)
             try:
                 with Image.open(BytesIO(png)) as opened:
                     opened.load()
@@ -6074,6 +6349,33 @@ class DirectADBExecutor:
             frame["scene"] = scene
             frame["vision_intelligence_v4"] = {"scene": scene, "confidence": 0.75 if scene != "unknown" else 0.0}
             return frame
+
+        def capture_stable(cap_seconds):
+            """No sleep floor: cheap polls until stable, then one OCR."""
+            from io import BytesIO
+            from PIL import Image
+            from .character_switcher import cropped_fingerprint
+            waited = 0.0
+            last_fp = None
+            png = None
+            while True:
+                png = self.harvester._capture_png(adb_path, adb_serial)
+                with Image.open(BytesIO(png)) as opened:
+                    opened.load()
+                    fp = cropped_fingerprint(opened.convert("RGB"))
+                recorder = self._timing_recorder(instance_id)
+                if recorder is not None:
+                    recorder.captures["cheap_poll"] += 1
+                    self._record_timing_step(instance_id, "capture:cheap_poll", self._now(), "capture")
+                if fp and fp == last_fp:
+                    break
+                last_fp = fp
+                if waited >= cap_seconds:
+                    break
+                step = min(0.1, cap_seconds - waited)
+                self._sleep(step)
+                waited += step
+            return capture_fast(png)
 
         def fast_tap(frame, region, expected_scenes=None, *, settle=0.35):
             stopped()
@@ -6104,8 +6406,7 @@ class DirectADBExecutor:
                 raise RuntimeError(f"Resource Guardian blocked Daily Login tap {label!r}: {decision.get('reason')}")
             x, y = round(left+width/2), round(top+height/2)
             self._tap(adb_path, adb_serial, x, y)
-            self._sleep(settle)
-            after = capture_fast()
+            after = capture_stable(settle)
             accepted = set(expected_scenes or ())
             actual = str(after.get("scene") or "unknown")
             if accepted and actual not in accepted and not has_gift_center_context(after):
@@ -6166,8 +6467,7 @@ class DirectADBExecutor:
                 if not decision.get("allowed"):
                     raise RuntimeError("Resource Guardian blocked the emergency Gift Center back navigation.")
                 self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
-                self._sleep(0.35)
-                returned = capture_fast()
+                returned = capture_stable(0.35)
                 taps.append({"label": "Gift Center Back", "x": round(image.width*.075),
                     "y": round(image.height*.042), "verified": True, "scene": returned.get("scene"),
                     "verification": "paid_surface_escape"})
@@ -6230,8 +6530,7 @@ class DirectADBExecutor:
                 self._tap(adb_path, adb_serial, round(image.width*.92), round(image.height*.045))
             else:
                 self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))
-            self._sleep(0.35)
-            inspection = capture_fast()
+            inspection = capture_stable(0.35)
         if not is_nest_hud_confirmed(inspection):
             raise RuntimeError("Daily Login Rewards could not clear verified overlays to a verified nest_hud.")
         ladybug = nest_hud_gift_center_ladybug_anchor(inspection)
@@ -6277,8 +6576,7 @@ class DirectADBExecutor:
                         ladybug_retried = True
                         nest_streak = 0
                         continue
-            self._sleep(0.6)
-            inspection = capture_fast()
+            inspection = capture_stable(0.6)
         if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
             last_scene = str(inspection.get("scene") or "unknown")
             ocr_snippet = " ".join(str(inspection.get("text") or "").split())[:160]
@@ -6474,8 +6772,7 @@ class DirectADBExecutor:
             )
             if swipe_result.returncode:
                 raise RuntimeError((swipe_result.stderr or swipe_result.stdout or "ADB swipe failed").strip()[:240])
-            self._sleep(0.35)
-            inspection = capture_fast()
+            inspection = capture_stable(0.35)
             if (not inspection.get("fingerprint") or str(inspection.get("fingerprint")) == before_scroll_fingerprint) and not re.search(r"login\s+box", surface_text(inspection), re.I):
                 raise RuntimeError("Daily Login Rewards: the single Gift Center scroll did not reveal a verified Login Box surface.")
             if not has_gift_center_context(inspection) or is_topup_or_rebate(inspection):
@@ -6735,8 +7032,13 @@ class DirectADBExecutor:
                 # missed tap or a classifier miss, not a dead end:
                 # re-prove from a fresh frame and let the loop retry
                 # once from the HUD or proceed on hub proof.
-                inspection = self._capture_inspection(
-                    instance_id, adb_path, adb_serial)
+                inspection = self._wait_destination(
+                    instance_id, adb_path, adb_serial, inspection,
+                    lambda frame: _hub(frame)["proven"]
+                    or classify_recovery(frame)["screen"] in {
+                        "nest_hud", "alliance_member_login"},
+                    timeout=3.0, description="alliance_hub_destination",
+                    stop_event=stop_event, fresh_first=True)
                 if _hub(inspection)["proven"]:
                     return inspection
                 if classify_recovery(inspection)["screen"] not in {
@@ -6795,8 +7097,13 @@ class DirectADBExecutor:
                 str(inspection.get("text") or ""),
                 inspection.get("regions", []))
             if not outcome["proven"]:
-                fresh = self._capture_inspection(
-                    instance_id, adb_path, adb_serial)
+                fresh = self._wait_destination(
+                    instance_id, adb_path, adb_serial, inspection,
+                    lambda frame: alliance_help_outcome(
+                        str(frame.get("text") or ""),
+                        frame.get("regions", []))["proven"],
+                    timeout=3.0, description="alliance_help_outcome",
+                    stop_event=stop_event)
                 fresh_outcome = alliance_help_outcome(
                     str(fresh.get("text") or ""),
                     fresh.get("regions", []))
@@ -9044,8 +9351,8 @@ class DirectADBExecutor:
         if result.returncode!=0:
             raise RuntimeError("Tier carousel swipe failed; training stopped without guessing.")
         taps.append({"label":"Tier carousel swipe","left":x_from,"top":cy,"width":1,"height":1})
-        self._sleep(0.55)
-        return self._capture_inspection(instance_id,adb_path,adb_serial)
+        return self._capture_when_stable(
+            instance_id,adb_path,adb_serial,inspection,0.55)
 
     def _select_training_tier(self, instance_id, routine, adb_path, adb_serial,
                               inspection, tier_choice, taps, stop_event):
@@ -9607,12 +9914,14 @@ class DirectADBExecutor:
         }
 
     def _execute_saved_visual_recording(self, task: dict, instance: dict, adb_path: str,
-                                        adb_serial: str, stop_event=None) -> dict | None:
+                                        adb_serial: str, stop_event=None,
+                                        recording=...) -> dict | None:
         """Replay a saved visual chain before routine-specific heuristics; fail closed."""
         from .visual_routine_recorder import get_recording, match_step
         from .universal_game_signals import detect_action_buttons
         routine_key = str(task.get("routine_key") or "")
-        recording = get_recording(routine_key)
+        if recording is ...:
+            recording = get_recording(routine_key)
         steps = (recording or {}).get("steps") or []
         if not steps:
             return None
@@ -9662,12 +9971,8 @@ class DirectADBExecutor:
             # Recorded wait_ms is a ceiling, not a floor: poll for the
             # transition and proceed as soon as it verifies.
             _wait_ceiling = max(.1, min(10.0, float(step.get("wait_ms", 900)) / 1000))
-            _deadline = self._now() + _wait_ceiling
-            after = self._capture_inspection(instance_id, adb_path, adb_serial)
-            while (before.get("fingerprint") == after.get("fingerprint")
-                   and self._now() < _deadline):
-                self._sleep(min(0.15, max(0.0, _deadline - self._now())))
-                after = self._capture_inspection(instance_id, adb_path, adb_serial)
+            after = self._capture_after_change(
+                instance_id, adb_path, adb_serial, before, _wait_ceiling)
             changed = before.get("fingerprint") != after.get("fingerprint")
             if not changed:
                 return {"success": False, "executor": "saved_visual_recording",
@@ -9689,12 +9994,8 @@ class DirectADBExecutor:
                             "completed_steps": len(taps), "taps": taps}
                 close_target = close[0]
                 self._tap(adb_path, adb_serial, int(close_target["center_x"]), int(close_target["center_y"]))
-                dismissed = self._capture_inspection(instance_id, adb_path, adb_serial)
-                _deadline = self._now() + 1.5
-                while (dismissed.get("fingerprint") == after.get("fingerprint")
-                       and self._now() < _deadline):
-                    self._sleep(0.15)
-                    dismissed = self._capture_inspection(instance_id, adb_path, adb_serial)
+                dismissed = self._capture_after_change(
+                    instance_id, adb_path, adb_serial, after, 1.5)
                 if dismissed.get("fingerprint") == after.get("fingerprint"):
                     return {"success": False, "executor": "saved_visual_recording",
                             "reason": "Universal close detector tap did not dismiss the unexpected modal.",
@@ -9722,12 +10023,11 @@ class DirectADBExecutor:
             target = targets[0]
             previous_fingerprint = after.get("fingerprint")
             self._tap(adb_path, adb_serial, int(target["center_x"]), int(target["center_y"]))
-            after = self._capture_inspection(instance_id, adb_path, adb_serial)
-            _deadline = self._now() + 2.0
-            while (after.get("fingerprint") == previous_fingerprint
-                   and self._now() < _deadline):
-                self._sleep(0.15)
-                after = self._capture_inspection(instance_id, adb_path, adb_serial)
+            after = self._capture_after_change(
+                instance_id, adb_path, adb_serial,
+                {"fingerprint": previous_fingerprint,
+                 "cheap_fingerprint": after.get("cheap_fingerprint"),
+                 "image": after.get("image")}, 2.0)
             if after.get("fingerprint") == previous_fingerprint:
                 return {"success": False, "executor": "saved_visual_recording",
                         "reason": "Universal back/close navigation did not verify a screen transition.",
@@ -9745,6 +10045,49 @@ class DirectADBExecutor:
                 "completed_steps": len(taps), "taps": taps,
                 "diamond_spend": 0, "verified": True, "returned_to_nest": True}
 
+    def _seeded_hud_inspection(self, instance_id, adb_serial):
+        """Fresh preflight frame for CharacterSwitcher, or None.
+
+        Reuse only when fresh under 1s, same serial, and HUD was
+        proven by isolation/fast-start. Regions convert to switcher
+        lines; identity proof still comes from full roster OCR.
+        """
+        frames = getattr(self, "_isolation_frames", {}) or {}
+        entry = frames.pop(str(instance_id), None)
+        if entry is None:
+            startup = getattr(self, "_startup_frames", {}).pop(
+                str(instance_id), None)
+            if startup is not None:
+                entry = (startup[0], startup[1], str(adb_serial))
+        if entry is None:
+            return None
+        captured_at, inspection, serial = entry
+        if serial != str(adb_serial) or self._now() - captured_at > 1.0:
+            return None
+        if not isinstance(inspection, dict) or inspection.get("image") is None:
+            return None
+        lines = []
+        for region in inspection.get("regions") or []:
+            if not isinstance(region, dict):
+                continue
+            label = str(region.get("label") or region.get("text") or "")
+            if not label:
+                continue
+            confidence = float(region.get("confidence") or 0)
+            if confidence <= 1.0:
+                confidence *= 100.0
+            lines.append({
+                "text": label, "confidence": confidence,
+                "left": int(region.get("left") or 0),
+                "top": int(region.get("top") or 0),
+                "width": int(region.get("width") or 0),
+                "height": int(region.get("height") or 0)})
+        seeded = dict(inspection)
+        seeded["lines"] = lines or list(inspection.get("lines") or [])
+        seeded.setdefault("text", inspection.get("text") or "")
+        seeded["seeded_hud_verified"] = True
+        return seeded
+
     def _execute_scan_characters(self, instance_id: str, adb_path: str, adb_serial: str,
                                  stop_event: threading.Event | None = None) -> dict:
         """Log the roster + active main account; never switch characters.
@@ -9758,20 +10101,34 @@ class DirectADBExecutor:
             return {"success": False, "executor": "character_switcher",
                     "reason": "Stopped by operator.", "characters": []}
         from .character_switcher import CharacterSwitcher, character_key, summarize_scan_roster
-        discovered = CharacterSwitcher().scan_all(instance_id, adb_path, str(adb_serial))
-        # The active nest HUD is a secondary Queen-level source when roster OCR
-        # identifies a character card but misses its Queen Level line.
+        switcher = CharacterSwitcher()
+        _seed = self._seeded_hud_inspection(instance_id, adb_serial)
         try:
-            hud_text = str(self._capture_inspection(instance_id, adb_path, adb_serial).get("text") or "")
-            queen_match = re.search(r"\bQUEEN\s*(?:LEVEL|LV\.?)?\s*[:#]?\s*(\d{1,3})\b", hud_text, re.I)
-            if queen_match:
-                fallback_level = int(queen_match.group(1))
-                candidates = [card for card in discovered if card.get("is_active")]
-                if not candidates and len(discovered) == 1:
-                    candidates = discovered
-                for card in candidates:
-                    if card.get("queen_level") is None:
-                        card["queen_level"] = fallback_level
+            discovered = switcher.scan_all(
+                instance_id, adb_path, str(adb_serial),
+                **({"initial_inspection": _seed} if _seed is not None else {}))
+        except BaseException:
+            if getattr(switcher, "_last_inspection", None):
+                self._remember_inspection(instance_id, switcher._last_inspection)
+            raise
+        scan_timing = switcher.timing_summary()
+        if getattr(switcher, "_last_inspection", None):
+            self._remember_inspection(instance_id, switcher._last_inspection)
+        # Queen fallback capture only when a card actually lacks a
+        # queen_level; the unconditional extra capture was a duplicate
+        # frame on every scan (Beard live 2027-01-02).
+        try:
+            if any(card.get("queen_level") is None for card in discovered):
+                hud_text = str(self._capture_inspection(instance_id, adb_path, adb_serial).get("text") or "")
+                queen_match = re.search(r"\bQUEEN\s*(?:LEVEL|LV\.?)?\s*[:#]?\s*(\d{1,3})\b", hud_text, re.I)
+                if queen_match:
+                    fallback_level = int(queen_match.group(1))
+                    candidates = [card for card in discovered if card.get("is_active")]
+                    if not candidates and len(discovered) == 1:
+                        candidates = discovered
+                    for card in candidates:
+                        if card.get("queen_level") is None:
+                            card["queen_level"] = fallback_level
         except Exception as exc:
             log.debug("Scan Characters nest Queen-level fallback unavailable for %s: %s", instance_id, str(exc)[:120])
         if stop_event is not None and stop_event.is_set():
@@ -9841,6 +10198,7 @@ class DirectADBExecutor:
             "roster": summary["roster"],
             "switched": False, "emulator_closed": False,
             "scanned_at": scanned_at, "returned_to_nest": True, "diamond_spend": 0,
+            "timing": scan_timing,
         }
 
     def _execute_switch_characters(
@@ -9881,7 +10239,10 @@ class DirectADBExecutor:
             # the list (up one step when already at the bottom; never
             # wrap bottom -> top).  One character, or no proven active
             # check, is a named failure with no card tap.
-            roster = switcher.scan_all(instance_id, adb_path, str(adb_serial))
+            _seed = self._seeded_hud_inspection(instance_id, adb_serial)
+            roster = switcher.scan_all(
+                instance_id, adb_path, str(adb_serial),
+                **({"initial_inspection": _seed} if _seed is not None else {}))
             cards = [
                 card for card in roster
                 if str(card.get("game_state") or "").strip()
@@ -9924,8 +10285,17 @@ class DirectADBExecutor:
         if stop_event is not None and stop_event.is_set():
             return {"success": False, "executor": "character_switcher",
                     "reason": "Stopped by operator before character switch."}
-        result = switcher.switch_to(
-            instance_id, adb_path, str(adb_serial), target_state, target_name)
+        _seed = self._seeded_hud_inspection(instance_id, adb_serial)
+        try:
+            result = switcher.switch_to(
+                instance_id, adb_path, str(adb_serial), target_state, target_name,
+                **({"initial_inspection": _seed} if _seed is not None else {}))
+        except BaseException:
+            if getattr(switcher, "_last_inspection", None):
+                self._remember_inspection(instance_id, switcher._last_inspection)
+            raise
+        if getattr(switcher, "_last_inspection", None):
+            self._remember_inspection(instance_id, switcher._last_inspection)
         proof = dict(result.get("proof") or {})
         identity_before = (
             [str(value) for value in proof["identity_before"]]
@@ -9964,6 +10334,7 @@ class DirectADBExecutor:
             "game_state": target_state, "character_name": target_name,
             "proof": proof, "returned_to_nest": True, "diamond_spend": 0,
             "emulator_closed": False,
+            "timing": result.get("timing") or switcher.timing_summary(),
         }
 
     def _execute_ooda_goal(self, instance_id, routine_key, adb_path, adb_serial, stop_event=None):
@@ -10273,10 +10644,16 @@ class DirectADBExecutor:
         )
 
         def capture():
-            return self._remember_inspection(
+            inspection = self._remember_inspection(
                 instance_id,
                 self._capture_fast_inspection_raw(
                     instance_id, adb_path, adb_serial))
+            frames = getattr(self, "_isolation_frames", None)
+            if frames is None:
+                frames = self._isolation_frames = {}
+            frames[str(instance_id)] = (
+                self._now(), inspection, str(adb_serial))
+            return inspection
 
         def tap_control(region, label):
             x = int(float(region.get("left") or 0)
@@ -10338,14 +10715,18 @@ class DirectADBExecutor:
         except PermissionError as entitlement_error:
             raise RuntimeError(str(entitlement_error)) from entitlement_error
         adb_path, adb_serial = _resolve_direct_adb_target(instance)
+        recorder = self._begin_timing(instance_id)
         # Isolation preflight: every routine -- flyer routines included,
         # they previously had no HUD check at all -- starts only from a
         # verified Nest HUD.  A stranded member-login/modal/drawer
         # screen is recovered first; an unknown screen parks named with
         # zero routine taps instead of throwing the routine off.
-        self._routine_isolation_recover(
+        before_isolation = self._routine_isolation_recover(
             instance_id, adb_path, adb_serial, routine_key,
             phase="before_routine", stop_event=stop_event)
+        blocked_then_recovered = bool(
+            isinstance(before_isolation, dict)
+            and before_isolation.get("actions"))
         try:
             result = self._execute_inner_body(
                 task, instance, options, stop_event, rules,
@@ -10376,7 +10757,10 @@ class DirectADBExecutor:
                          "screen": getattr(isolation_error, "screen",
                                            "unknown")}
             if isinstance(result, dict) and result.get("success") is False:
-                return {**result, "routine_isolation": isolation}
+                recorder.merge(result.get("timing"))
+                return {**result, "routine_isolation": isolation,
+                        "blocked_then_recovered": blocked_then_recovered,
+                        "timing": recorder.summary()}
             # A routine that strands the screen has not cleanly
             # succeeded, however its own outcome read.
             return {
@@ -10387,9 +10771,14 @@ class DirectADBExecutor:
                     "not be verified afterwards, so the next routine "
                     f"would inherit a stranded screen: {isolation_error}"),
                 "routine_isolation": isolation,
+                "blocked_then_recovered": blocked_then_recovered,
+                "timing": recorder.summary(),
             }
         if isinstance(result, dict):
-            return {**result, "routine_isolation": verdict}
+            recorder.merge(result.get("timing"))
+            return {**result, "routine_isolation": verdict,
+                    "blocked_then_recovered": blocked_then_recovered,
+                    "timing": recorder.summary()}
         return result
 
     def _execute_inner_body(self, task: dict, instance: dict, options: dict,
@@ -10495,9 +10884,33 @@ class DirectADBExecutor:
             return DailyLoginStateMachine(self).run(
                 task, instance, options, stop_event, adb_path, adb_serial,
             )
+        # Parallel safe read: saved-recording metadata loads while the
+        # preflight capture runs. Read-only file/DB work only; taps and
+        # captures on the serial stay strictly serial.
+        _recording_future = None
+        _dedicated_no_replay = routine_key in {
+            "scan_characters", "switch_characters",
+            "alliance_hub", "alliance_tasks"}
+        if not _dedicated_no_replay:
+            from concurrent.futures import ThreadPoolExecutor as _ReadPool
+            from .visual_routine_recorder import get_recording as _get_recording
+            _read_pool = _ReadPool(max_workers=1)
+            _recording_future = _read_pool.submit(_get_recording, routine_key)
+            _read_pool.shutdown(wait=False)
+        # Scan/switch reuse the isolation preflight frame: no duplicate
+        # fast-start capture when it is fresh on the same serial.
+        _isolation_entry = (getattr(self, "_isolation_frames", {}) or {}).get(
+            str(instance_id))
+        _reuse_preflight = bool(
+            routine_key in {"scan_characters", "switch_characters"}
+            and _isolation_entry is not None
+            and _isolation_entry[2] == str(adb_serial)
+            and self._now() - _isolation_entry[0] <= 1.0)
         # Fast path: Nest HUD starts need one ADB screenshot and RapidOCR,
         # not multi-second Brain/V3/V4 recovery loops.
-        if instance_id in self._routine_machines and hasattr(self.harvester, "_capture_png"):
+        if _reuse_preflight:
+            pass
+        elif instance_id in self._routine_machines and hasattr(getattr(self, "harvester", None), "_capture_png"):
             fast_start = self._capture_fast_inspection(instance_id, adb_path, adb_serial)
             if fast_start.get("screen_state") != "nest_hud" or float(fast_start.get("screen_confidence") or 0) < 0.92:
                 self._brain_preflight(instance_id, adb_path, adb_serial, routine_key)
@@ -10516,21 +10929,27 @@ class DirectADBExecutor:
         record_execution_log(instance_id, CATALOG[routine_key][0], "INFO",
             f"Routine startup ready in {int((self._clock() - _startup_t0) * 1000)} ms "
             "(ADB resolve + screen check) before routine body.")
-        recorded_result = self._execute_saved_visual_recording(
-            task, instance, adb_path, adb_serial, stop_event,
-        )
-        if recorded_result is not None and routine_key not in {
-                "scan_characters", "switch_characters",
-                "alliance_hub", "alliance_tasks"}:
+        # Replay zero for dedicated-executor routines: a stored
+        # recording must never execute taps before the guarded body
+        # (2027-01-02 blocked-then-continued shape). Other routines
+        # replay only through the guarded recording path.
+        recorded_result = None
+        if not _dedicated_no_replay:
+            _recording = None
+            if _recording_future is not None:
+                try:
+                    _recording = _recording_future.result(timeout=5)
+                except Exception:
+                    _recording = None
+            recorded_result = self._execute_saved_visual_recording(
+                task, instance, adb_path, adb_serial, stop_event,
+                recording=_recording,
+            )
+        if recorded_result is not None:
             record_execution_log(instance_id, CATALOG[routine_key][0],
                 "SUCCESS" if recorded_result.get("success") else "WARN",
                 "Saved visual recording: " + str(recorded_result.get("reason") or
                 f"{recorded_result.get('completed_steps', 0)} verified steps completed.")[:260])
-            return recorded_result
-        if recorded_result is not None and not recorded_result.get("success") \
-                and routine_key not in {"alliance_hub", "alliance_tasks"}:
-            record_execution_log(instance_id, CATALOG[routine_key][0], "WARN",
-                "Saved Scan Characters recording stopped safely: " + str(recorded_result.get("reason") or "recording failed")[:240])
             return recorded_result
         if routine_key == "scan_characters":
             return self._execute_scan_characters(instance_id, adb_path, adb_serial, stop_event)
@@ -11375,21 +11794,30 @@ class DirectRuntimeManager:
         # Heartbeat watchdog: poll, log progress, stall = named terminal.
         _watch_deadline = time.monotonic() + deadline_seconds + self.deadline_grace_seconds
         _stalled = False
+        _last_progress = -1
         while thread.is_alive() and time.monotonic() < _watch_deadline:
             thread.join(timeout=max(0.05, min(5.0, _watch_deadline - time.monotonic())))
             try:
                 from .run_verdict import heartbeat as _hb
                 _entry = _hb(instance_id)
-                if _entry and _entry.get("stalled"):
-                    _stalled = True
-                    break
                 if _entry:
+                    _progress = int(_entry.get("progress") or 0)
+                    if _progress != _last_progress:
+                        _last_progress = _progress
+                    elif _entry.get("stalled"):
+                        _stalled = True
+                        break
                     record_execution_log(instance_id, routine_key, "INFO",
                         f"HEARTBEAT {routine_key} step={_entry.get('step')} "
-                        f"age={_entry.get('age_seconds',0):.0f}s detail={_entry.get('detail') or ''}")
+                        f"age={_entry.get('age_seconds',0):.0f}s progress={_progress} detail={_entry.get('detail') or ''}")
             except Exception:
                 pass
         if _stalled and thread.is_alive():
+            try:
+                from .run_verdict import mark_terminal_timeout
+                mark_terminal_timeout(instance_id, "routine_timeout_no_heartbeat")
+            except Exception:
+                pass
             cancel = getattr(self.executor, "cancel_routine", None)
             if callable(cancel):
                 cancel(instance_id, "routine_timeout_no_heartbeat")
@@ -11400,6 +11828,11 @@ class DirectRuntimeManager:
                 "failed, slot quarantined, emulator not closed.")
             raise RoutineDeadlineError(routine_key, 45.0, 45.0)
         if thread.is_alive():
+            try:
+                from .run_verdict import mark_terminal_timeout
+                mark_terminal_timeout(instance_id, "routine_timeout_no_heartbeat")
+            except Exception:
+                pass
             cancel = getattr(self.executor, "cancel_routine", None)
             if callable(cancel):
                 cancel(instance_id,

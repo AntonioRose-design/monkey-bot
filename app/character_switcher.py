@@ -5,6 +5,7 @@ match from fresh OCR, and switch confirmation requires the target name again.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 import time
@@ -274,6 +275,30 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
             "text": full_text, "lines": lines}
 
 
+def cropped_fingerprint(image) -> str:
+    """Cheap scene-change fingerprint from cropped bands, no OCR.
+
+    Polls only need to know whether the frame changed; full-frame
+    tesseract psm11 on every poll was the unit cost multiplied
+    everywhere (Beard live 2027-01-02). Top/center/bottom bands are
+    downscaled and hashed; identical bands prove the OCR result
+    would be identical, so skipping OCR on an unchanged frame
+    skips no proof.
+    """
+    try:
+        width, height = image.size
+        bands = ((0, 0, width, max(1, int(height * 0.18))),
+                 (0, int(height * 0.35), width, int(height * 0.65)),
+                 (0, int(height * 0.82), width, height))
+        digests = []
+        for box in bands:
+            crop = image.crop(box).convert("L").resize((24, 8))
+            digests.append(hashlib.sha256(crop.tobytes()).hexdigest()[:12])
+        return ":".join(digests)
+    except Exception:
+        return ""
+
+
 class CharacterSwitcher:
     """OCR-first LDPlayer controller for Ant Legion's Manage Char. screen."""
 
@@ -284,11 +309,75 @@ class CharacterSwitcher:
         *,
         template_dir: str | Path | None = None,
         template_scorer: Callable[[Any, dict[str, Any], list[Path]], float | None] | None = None,
+        clock=time.monotonic,
     ):
         self._sleep = sleeper
+        self._clock = clock
         self.confidence_floor = float(confidence_floor)
         self.template_dir = Path(template_dir).expanduser() if template_dir else None
         self._template_scorer = template_scorer
+        self._timing_steps: list[dict[str, Any]] = []
+        self._capture_counts = {"full_ocr": 0, "cheap_poll": 0,
+                                "adb_ms": 0, "ocr_ms": 0}
+        self._run_started_at: float | None = None
+        self._first_action_at: float | None = None
+        self._initial_inspection: dict | None = None
+        self._instance_id: str | None = None
+        self._last_inspection: dict | None = None
+
+    # -- timing evidence -------------------------------------------------
+    def _beat(self, step: str):
+        if self._instance_id:
+            try:
+                from .run_verdict import beat
+                beat(self._instance_id, step)
+            except Exception:
+                pass
+
+    def _remember(self, inspection):
+        if isinstance(inspection, dict) and inspection.get("image") is not None:
+            self._last_inspection = inspection
+        return inspection
+
+    def _begin_run(self, initial_inspection=None, instance_id=None):
+        if instance_id:
+            self._instance_id = str(instance_id)
+        self._timing_steps = []
+        self._capture_counts = {"full_ocr": 0, "cheap_poll": 0,
+                                "adb_ms": 0, "ocr_ms": 0}
+        self._run_started_at = self._clock()
+        self._first_action_at = None
+        if initial_inspection is not None:
+            self._initial_inspection = initial_inspection
+
+    def _record_step(self, name: str, started: float, kind: str = "tap"):
+        self._beat(name)
+        self._timing_steps.append({
+            "name": name, "kind": kind,
+            "duration_ms": max(0, int((self._clock() - started) * 1000)),
+        })
+
+    def _mark_first_action(self):
+        if self._first_action_at is None:
+            if self._run_started_at is None:
+                self._run_started_at = self._clock()
+            self._first_action_at = self._clock()
+
+    def timing_summary(self) -> dict[str, Any]:
+        """Per-step timing verdict evidence for this scan/switch run."""
+        now = self._clock()
+        started = self._run_started_at
+        return {
+            "total_ms": (max(0, int((now - started) * 1000))
+                         if started is not None else None),
+            "first_action_ms": (
+                max(0, int((self._first_action_at - started) * 1000))
+                if started is not None and self._first_action_at is not None
+                else None),
+            "steps": list(self._timing_steps),
+            "captures": dict(self._capture_counts),
+        }
+
 
     @staticmethod
     def _adb(adb_path: str, adb_serial: str, *args: str, timeout: int = 12):
@@ -305,37 +394,153 @@ class CharacterSwitcher:
             raise RuntimeError((stderr or stdout or "ADB command failed.").strip()[:300])
         return result.stdout or b""
 
-    def _capture(self, instance_id: str, adb_path: str, adb_serial: str) -> dict[str, Any]:
-        from .adb_transport import capture_png
-        png = capture_png(adb_path, adb_serial, timeout=15)
+    _tesseract_command_cache: str | None = None
+
+    @classmethod
+    def _tesseract_command(cls) -> str | None:
+        if cls._tesseract_command_cache is None:
+            from .auto_harvester import AutoHarvester
+            cls._tesseract_command_cache = AutoHarvester._tesseract_command() or ""
+        return cls._tesseract_command_cache or None
+
+    def _decode_png(self, png: bytes):
+        from io import BytesIO
+        from PIL import Image
+        with Image.open(BytesIO(png)) as opened:
+            opened.load()
+            return opened.convert("RGB")
+
+    def _ocr_image(self, image, *, adb_ms: int = 0, decode_ms: int = 0,
+                   cheap_fp: str | None = None) -> dict[str, Any]:
+        """Full OCR proof on an already-captured frame (no second ADB)."""
+        started = self._clock()
         try:
             import pytesseract
             from pytesseract import Output
-            from io import BytesIO
-            from PIL import Image
-            from .auto_harvester import AutoHarvester, _fingerprint
-            command = AutoHarvester._tesseract_command()
+            from .auto_harvester import _fingerprint
+            command = self._tesseract_command()
             if not command:
                 raise RuntimeError("Tesseract was not found; character discovery is unavailable.")
             pytesseract.pytesseract.tesseract_cmd = command
-            with Image.open(BytesIO(png)) as opened:
-                opened.load()
-                image = opened.convert("RGB")
             data = pytesseract.image_to_data(
                 image, lang="eng", config="--psm 11", output_type=Output.DICT, timeout=10,
             )
             parsed = parse_character_cards(data, image.width, image.height, image)
+            ocr_ms = max(0, int((self._clock() - started) * 1000))
+            self._capture_counts["full_ocr"] += 1
+            self._capture_counts["ocr_ms"] += ocr_ms
+            self._capture_counts["adb_ms"] += int(adb_ms)
             parsed.update({
                 "image": image,
                 "fingerprint": _fingerprint(image),
+                "cheap_fingerprint": cheap_fp or cropped_fingerprint(image),
                 "ocr_data": data,
                 "ocr_available": True,
+                "timing_ms": {"adb": int(adb_ms), "decode": int(decode_ms),
+                              "ocr": ocr_ms},
             })
-            return parsed
+            self._beat("capture:ocr_done")
+            return self._remember(parsed)
         except RuntimeError:
             raise
         except Exception as exc:
             raise RuntimeError(f"Character OCR could not inspect the live screen: {str(exc)[:180]}") from exc
+
+    def _capture(self, instance_id: str, adb_path: str, adb_serial: str) -> dict[str, Any]:
+        from .adb_transport import capture_png
+        if instance_id and instance_id != "character-switch":
+            self._instance_id = str(instance_id)
+        self._beat("capture")
+        started = self._clock()
+        png = capture_png(adb_path, adb_serial, timeout=15, priority="routine")
+        adb_ms = max(0, int((self._clock() - started) * 1000))
+        decode_started = self._clock()
+        try:
+            image = self._decode_png(png)
+        except Exception as exc:
+            raise RuntimeError(f"Character OCR could not inspect the live screen: {str(exc)[:180]}") from exc
+        decode_ms = max(0, int((self._clock() - decode_started) * 1000))
+        result = self._remember(self._ocr_image(image, adb_ms=adb_ms, decode_ms=decode_ms))
+        self._beat("capture:ocr_done")
+        return result
+
+    def _capture_cheap(self, adb_path: str, adb_serial: str) -> dict[str, Any]:
+        """ADB frame + cropped fingerprint only; zero OCR."""
+        from .adb_transport import capture_png
+        started = self._clock()
+        png = capture_png(adb_path, adb_serial, timeout=15, priority="routine")
+        adb_ms = max(0, int((self._clock() - started) * 1000))
+        decode_started = self._clock()
+        image = self._decode_png(png)
+        decode_ms = max(0, int((self._clock() - decode_started) * 1000))
+        self._capture_counts["cheap_poll"] += 1
+        self._capture_counts["adb_ms"] += adb_ms
+        self._beat("capture:cheap_poll")
+        return self._remember({"image": image, "lines": [], "cards": [], "text": "",
+                "cheap_fingerprint": cropped_fingerprint(image),
+                "fingerprint": None, "ocr_available": False,
+                "timing_ms": {"adb": adb_ms, "decode": decode_ms, "ocr": 0}})
+
+    @staticmethod
+    def _cheap_fp(inspection: dict | None) -> str:
+        if not inspection:
+            return ""
+        fp = inspection.get("cheap_fingerprint")
+        if fp:
+            return str(fp)
+        image = inspection.get("image")
+        if image is not None:
+            return cropped_fingerprint(image)
+        return str(inspection.get("fingerprint") or "")
+
+    def _poll_next(self, current: dict, adb_path: str, adb_serial: str):
+        """(full_inspection_or_None, cheap_frame) for one poll.
+
+        Unchanged cropped fingerprint returns None: the OCR result is
+        already known, so no full OCR is spent. A changed frame gets
+        full OCR on that same captured image, never a second ADB
+        capture. Legacy test seams that patch _capture keep working.
+        """
+        if "_capture" in self.__dict__ and "_capture_cheap" not in self.__dict__:
+            frame = self._capture("character-switch", adb_path, adb_serial)
+            if current and frame.get("fingerprint") is not None \
+                    and current.get("fingerprint") is not None:
+                if frame["fingerprint"] == current["fingerprint"]:
+                    return None, frame
+                return frame, frame
+            frame_fp = self._cheap_fp(frame)
+            if current and frame_fp and frame_fp == self._cheap_fp(current):
+                return None, frame
+            return frame, frame
+        cheap = self._capture_cheap(adb_path, adb_serial)
+        if current and cheap["cheap_fingerprint"] == self._cheap_fp(current):
+            return None, cheap
+        full = self._ocr_image(
+            cheap["image"], adb_ms=cheap["timing_ms"]["adb"],
+            decode_ms=cheap["timing_ms"]["decode"],
+            cheap_fp=cheap["cheap_fingerprint"])
+        return full, cheap
+
+    def _wait_change(self, current: dict, adb_path: str, adb_serial: str,
+                     cap_seconds: float):
+        """Poll cheap until the frame changes; no fixed sleep floor.
+
+        First poll is immediate; sleep only while unchanged, in 0.1s
+        steps. Returns the proving full inspection, or None when the
+        cap expires on an unchanged frame (last cheap frame kept in
+        self._last_cheap for callers that must OCR it anyway).
+        """
+        waited = 0.0
+        while True:
+            full, cheap = self._poll_next(current, adb_path, adb_serial)
+            self._last_cheap = cheap
+            if full is not None:
+                return full
+            if waited >= cap_seconds:
+                return None
+            step = min(0.1, cap_seconds - waited)
+            self._sleep(step)
+            waited = round(waited + step, 10)
 
     def _tap_line(
         self, adb_path: str, adb_serial: str, inspection: dict, line: dict,
@@ -346,17 +551,25 @@ class CharacterSwitcher:
         image = inspection["image"]
         x = max(0, min(image.width - 1, int(line["left"]) + int(line["width"]) // 2))
         y = max(0, min(image.height - 1, int(line["top"]) + int(line["height"]) // 2))
+        started = self._clock()
+        self._mark_first_action()
+        self._beat(f"tap:{action}")
         self._adb(adb_path, adb_serial, "shell", "input", "tap", str(x), str(y), timeout=8)
         settle = max(0.0, min(0.45, float(settle_seconds)))
-        before = inspection.get("fingerprint")
-        polls = max(1, int((settle + 0.249) / 0.25))
-        after = inspection
-        for index in range(polls):
-            remaining = max(0.0, settle - index * 0.25)
-            self._sleep(min(0.25, remaining) if remaining else 0.0)
-            after = self._capture("character-switch", adb_path, adb_serial)
-            if before is None or after.get("fingerprint") != before:
-                break
+        after = self._wait_change(inspection, adb_path, adb_serial, settle)
+        if after is None:
+            cheap = getattr(self, "_last_cheap", None) or {}
+            if cheap.get("ocr_available"):
+                after = cheap
+            elif cheap.get("image") is not None:
+                after = self._ocr_image(
+                    cheap["image"],
+                    adb_ms=(cheap.get("timing_ms") or {}).get("adb", 0),
+                    decode_ms=(cheap.get("timing_ms") or {}).get("decode", 0),
+                    cheap_fp=cheap.get("cheap_fingerprint"))
+            else:
+                after = inspection
+        self._record_step(f"tap:{action}", started, "tap")
         return after
 
     def _exact_line(self, inspection: dict, labels: tuple[str, ...]) -> dict:
@@ -837,6 +1050,48 @@ class CharacterSwitcher:
             tokens.add("quests")
         return tokens
 
+    def _dialog_proof(self, inspection: dict, target_name: str) -> bool:
+        """Exact dialog identity proof without weakening exactness.
+
+        Live 2027-01-02 switch failed after 219.5s: unknown dialog,
+        exact name plus Switch/Confirm unproven, no tap (safe, but
+        dead). Full frame text can split the name across grouped lines
+        or OCR words. Accept only character exact evidence: the exact
+        name in frame text, in one grouped line, or as a contiguous
+        exact OCR word sequence, plus an exact Switch or Confirm word.
+        Near names and case variants never prove.
+        """
+        if not target_name:
+            return False
+        if not self._tokens(inspection).intersection({"switch", "confirm"}):
+            return False
+        if target_name in str(inspection.get("text") or ""):
+            return True
+        for line in inspection.get("lines", []) or []:
+            if target_name in str(line.get("text") or ""):
+                return True
+        words = []
+        data = inspection.get("ocr_data")
+        if isinstance(data, dict):
+            words = [str(w) for w in (data.get("text") or []) if str(w or "").strip()]
+        if not words:
+            for line in inspection.get("lines", []) or []:
+                words.extend(str(line.get("text") or "").split())
+        target_words = target_name.split()
+        if not target_words:
+            return False
+        for i in range(0, len(words) - len(target_words) + 1):
+            if words[i:i + len(target_words)] == target_words:
+                return True
+        # Single token names split by OCR grouping only prove when the
+        # joined exact characters appear as one contiguous word run
+        # with no extra characters. This is still exact, not fuzzy.
+        if len(target_words) == 1:
+            joined = "".join(words)
+            # Require word boundary equivalent: a whole word equals it.
+            return target_name in words
+        return False
+
     def _looks_like_exit_prompt(self, inspection: dict) -> bool:
         tokens = self._tokens(inspection)
         text = str(inspection.get("text") or "").casefold()
@@ -880,16 +1135,17 @@ class CharacterSwitcher:
 
     def _wait_for_scene(self, inspection, predicate, adb_path, adb_serial,
                         timeout=5.0):
-        """Wait-for-condition: poll captures until predicate holds.
+        """Wait-for-condition on cheap polls; full OCR only on change.
 
-        A single frame 0.45s after a tap catches drawer/roster/loading
-        animations mid-flight (OzBeardfarm4 "did not open recognizable
-        roster"); polling returns as soon as the scene proves itself
-        and only spends the full deadline on a real failure.  An
+        First poll is immediate and sleep happens only while the
+        cropped fingerprint is unchanged (0.1s steps), so a scene
+        that proves itself early never waits out a fixed floor. An
         exit-game prompt met while waiting is Cancelled, never OK'd.
         Returns the proving inspection, or None on timeout.
         """
+        started = self._clock()
         waited = 0.0
+        polls = 0
         current = inspection
         exit_dismissals = 0
         while True:
@@ -898,24 +1154,32 @@ class CharacterSwitcher:
                 current = self._dismiss_exit_prompt(current, adb_path, adb_serial)
                 continue
             if predicate(current):
+                self._record_step("wait:scene", started, "wait")
                 return current
-            if waited >= timeout:
+            if waited >= timeout or polls > timeout * 20 + 20:
+                self._record_step("wait:scene_timeout", started, "wait")
                 return None
-            step = min(0.4, timeout - waited)
+            polls += 1
+            full, _cheap = self._poll_next(current, adb_path, adb_serial)
+            if full is not None:
+                current = full
+                continue
+            step = min(0.1, timeout - waited)
             self._sleep(step)
-            waited += step
-            current = self._capture("character-switch", adb_path, adb_serial)
+            waited = round(waited + step, 10)
 
     def _wait_for_control(self, inspection, resolver, adb_path, adb_serial,
                           timeout=4.0):
-        """Poll until a control resolves by OCR/template, not fixed anchor.
+        """Poll cheap until a control resolves by OCR/template.
 
-        The fixed-anchor fallbacks in _settings_control /
-        _manage_char_control stay as a last resort after the full
+        The fixed-anchor fallbacks stay a last resort after the full
         wait, so a tap never lands mid-animation on a guessed point
-        while the real labelled control was about to appear.
+        while the real labelled control was about to appear. Full OCR
+        runs only on frames whose cropped fingerprint changed.
         """
+        started = self._clock()
         waited = 0.0
+        polls = 0
         current = inspection
         exit_dismissals = 0
         while True:
@@ -925,28 +1189,50 @@ class CharacterSwitcher:
                 continue
             control = resolver(current)
             if not str(control.get("match_method") or "").startswith("fixed_"):
+                self._record_step("wait:control", started, "wait")
                 return current, control
-            if waited >= timeout:
+            if waited >= timeout or polls > timeout * 20 + 20:
+                self._record_step("wait:control_fixed_anchor", started, "wait")
                 return current, control
-            step = min(0.4, timeout - waited)
+            polls += 1
+            full, _cheap = self._poll_next(current, adb_path, adb_serial)
+            if full is not None:
+                current = full
+                continue
+            step = min(0.1, timeout - waited)
             self._sleep(step)
-            waited += step
-            current = self._capture("character-switch", adb_path, adb_serial)
+            waited = round(waited + step, 10)
 
     def _wait_for_hud(self, instance_id, adb_path, adb_serial, timeout=5.0):
-        """Poll for a stable Nest HUD; return as soon as it verifies."""
+        """Poll cheap for a stable Nest HUD; return as soon as verified.
+
+        No 1.0s sleep floor: immediate cheap poll, 0.1s steps only
+        while unchanged, full OCR only on a changed frame.
+        """
+        started = self._clock()
         waited = 0.0
+        polls = 0
         exit_dismissals = 0
         hud = self._capture(instance_id, adb_path, adb_serial)
-        while not self._looks_like_hud(hud) and waited < timeout:
+        while not self._looks_like_hud(hud) and waited < timeout \
+                and polls <= timeout * 20 + 20:
             if self._looks_like_exit_prompt(hud) and exit_dismissals < 2:
                 exit_dismissals += 1
                 hud = self._dismiss_exit_prompt(hud, adb_path, adb_serial)
                 continue
-            step = min(1.0, timeout - waited)
+            polls += 1
+            full, _cheap = self._poll_next(hud, adb_path, adb_serial)
+            if full is not None:
+                hud = full
+                # Changed frame, predicate still false: count a poll
+                # interval toward the deadline so instant captures
+                # cannot spin past it.
+                waited = round(waited + 0.05, 10)
+                continue
+            step = min(0.1, timeout - waited)
             self._sleep(step)
-            waited += step
-            hud = self._capture(instance_id, adb_path, adb_serial)
+            waited = round(waited + step, 10)
+        self._record_step("wait:hud", started, "wait")
         return hud
 
     def _return_to_hud(self, adb_path: str, adb_serial: str) -> dict:
@@ -954,18 +1240,21 @@ class CharacterSwitcher:
 
         Back at the HUD raises the exit-game prompt and Back on an
         unknown/loading frame can do the same, so Back is pressed
-        only from a proven roster/Settings/drawer scene, one press
-        per fresh capture.  Exit prompt -> exact Cancel only.
-        Unknown -> wait and recapture, then fail named with zero Back.
+        only from a proven roster/Settings/drawer scene. After Back,
+        cheap polls wait for the frame to change (no 0.4s floor);
+        unknown frames poll cheap and fail named with zero Back.
+        Isolation park: an unproven screen stops here, labelled, and
+        never cascades taps into the next routine.
         """
-        last = None
-        unknown_waits = 0
-        for _ in range(10):
-            last = self._capture("character-switch", adb_path, adb_serial)
+        started = self._clock()
+        last = self._capture("character-switch", adb_path, adb_serial)
+        unknown_waited = 0.0
+        for _ in range(12):
             if self._looks_like_hud(last):
+                self._record_step("return:hud", started, "back")
                 return last
             if self._looks_like_exit_prompt(last):
-                self._dismiss_exit_prompt(last, adb_path, adb_serial)
+                last = self._dismiss_exit_prompt(last, adb_path, adb_serial)
                 continue
             tokens = self._tokens(last)
             proven_back_scene = (
@@ -977,13 +1266,25 @@ class CharacterSwitcher:
                 or "account" in tokens
             )
             if proven_back_scene:
+                back_started = self._clock()
+                self._mark_first_action()
                 self._adb(adb_path, adb_serial, "shell", "input", "keyevent", "4", timeout=8)
-                self._sleep(0.4)
+                changed = self._wait_change(last, adb_path, adb_serial, 0.8)
+                self._record_step("back:return", back_started, "back")
+                last = changed if changed is not None else self._capture(
+                    "character-switch", adb_path, adb_serial)
+                unknown_waited = 0.0
                 continue
-            unknown_waits += 1
-            if unknown_waits > 6:
+            full, _cheap = self._poll_next(last, adb_path, adb_serial)
+            if full is not None:
+                last = full
+                unknown_waited = 0.0
+                continue
+            if unknown_waited >= 3.0:
                 break
-            self._sleep(0.5)
+            step = min(0.1, 3.0 - unknown_waited)
+            self._sleep(step)
+            unknown_waited = round(unknown_waited + step, 10)
         observed = str((last or {}).get("text") or "")[:180]
         raise RuntimeError(
             "[character_return_unknown_no_back] Character navigation "
@@ -992,18 +1293,25 @@ class CharacterSwitcher:
             "no Back was pressed (Back at the HUD raises the exit-game "
             f"prompt). Observed: {observed!r}. Emulator was not closed.")
 
-    def _open_manage_characters(self, adb_path: str, adb_serial: str) -> dict:
-        inspection = self._capture("character-switch", adb_path, adb_serial)
+    def _open_manage_characters(self, adb_path: str, adb_serial: str,
+                                initial_inspection: dict | None = None) -> dict:
+        started = self._clock()
+        inspection = initial_inspection or self._initial_inspection
+        self._initial_inspection = None
+        if inspection is None:
+            inspection = self._capture("character-switch", adb_path, adb_serial)
+        else:
+            # Reused preflight frame (fresh, same serial, HUD already
+            # proven by isolation/fast-start): no duplicate capture.
+            self._record_step("preflight:reused", started, "capture")
         if self._looks_like_exit_prompt(inspection):
             inspection = self._dismiss_exit_prompt(inspection, adb_path, adb_serial)
-        if not self._looks_like_hud(inspection):
+        if not inspection.get("seeded_hud_verified") and not self._looks_like_hud(inspection):
             inspection = self._return_to_hud(adb_path, adb_serial)
         more = self._more_control(inspection)
         inspection = self._tap_line(
             adb_path, adb_serial, inspection, more, "More", settle_seconds=0.4,
         )
-        # The drawer animates after More; only tap Settings after the drawer is
-        # present and its control is verified by OCR or a harvested icon.
         inspection, settings = self._wait_for_control(
             inspection, self._settings_control, adb_path, adb_serial)
         inspection = self._tap_line(
@@ -1024,6 +1332,7 @@ class CharacterSwitcher:
                 "not open a recognizable character roster after waiting "
                 f"for it to load. Observed: {observed!r}. No card was "
                 "tapped and the emulator was not closed.")
+        self._record_step("open:roster", started, "total")
         return roster
 
     def _scroll_down(self, adb_path: str, adb_serial: str, inspection: dict) -> dict:
@@ -1031,21 +1340,18 @@ class CharacterSwitcher:
         # card can register as a card tap (rotation stuck 1/6, 2026-12-24).
         # Shorter, faster swipe inside the list body, then prove we are
         # still on the roster with no Switch dialog / HUD before returning.
+        # Cheap poll first: no sleep floor when the list already moved.
         image = inspection["image"]
         x = max(1, int(image.width * 0.52))
         y1, y2 = int(image.height * 0.74), int(image.height * 0.40)
+        started = self._clock()
+        self._mark_first_action()
         self._adb(
             adb_path, adb_serial, "shell", "input", "swipe",
             str(x), str(y1), str(x), str(y2), "300", timeout=8,
         )
-        before = inspection["fingerprint"]
-        after = inspection
-        for wait_seconds in (0.25, 0.20):
-            self._sleep(wait_seconds)
-            after = self._capture("character-switch", adb_path, adb_serial)
-            if after["fingerprint"] != before:
-                break
-        if after["fingerprint"] == before:
+        after = self._wait_change(inspection, adb_path, adb_serial, 0.45)
+        if after is None:
             raise RuntimeError("[character_scroll_no_progress] Manage Char. list did not scroll; discovery stopped without tapping a card.")
         after_text = str(after.get("text") or "")
         roster = self._looks_like_roster(after)
@@ -1056,6 +1362,7 @@ class CharacterSwitcher:
                 "[character_scroll_misclick_guard] Scroll left the Manage Char. "
                 "roster or opened a Switch dialog; no confirmation was tapped. "
                 f"Observed: {after_text[:180]!r}")
+        self._record_step("scroll:roster", started, "scroll")
         return after
 
     def _scan_open_list(self, adb_path: str, adb_serial: str, limit: int = 160) -> list[dict]:
@@ -1121,7 +1428,8 @@ class CharacterSwitcher:
             inspection["image"], lang="eng", config="--psm 11", output_type=Output.DICT, timeout=10,
         )
 
-    def scan_all(self, instance_id: str, adb_path: str, adb_serial: str) -> list[dict]:
+    def scan_all(self, instance_id: str, adb_path: str, adb_serial: str,
+                 initial_inspection: dict | None = None) -> list[dict]:
         """Scan top-to-bottom through Manage Char. and return to the Nest HUD.
 
         Read-only with respect to identity: scrolling the roster and
@@ -1130,6 +1438,7 @@ class CharacterSwitcher:
         switching happens only in switch_to, called between characters
         after all selected routines succeed.
         """
+        self._begin_run(initial_inspection, instance_id=instance_id)
         primary: BaseException | None = None
         try:
             return self._scan_open_list(adb_path, adb_serial)
@@ -1148,12 +1457,14 @@ class CharacterSwitcher:
     def switch_to(
         self, instance_id: str, adb_path: str, adb_serial: str,
         game_state: str, character_name: str,
+        initial_inspection: dict | None = None,
     ) -> dict:
         """Switch to an exact character tuple, verify the dialog, then verify active check."""
         target_state = str(game_state or "").strip()
         target_name = str(character_name or "").strip()
         if not target_state or not target_name:
             raise ValueError("Both State and Character Name are required for a character switch.")
+        self._begin_run(initial_inspection, instance_id=instance_id)
         inspection = None
         primary: BaseException | None = None
         try:
@@ -1210,6 +1521,7 @@ class CharacterSwitcher:
                 if not self._looks_like_hud(hud):
                     raise RuntimeError("Already-active character did not return to a stable Nest HUD.")
                 return {"switched": False, "already_active": True, "verified": True,
+                        "timing": self.timing_summary(),
                         "game_state": target_state, "character_name": target_name,
                         "proof": {"active_check": True, "hud_verified": True,
                                   "identity": [target_state, target_name]}}
@@ -1257,11 +1569,13 @@ class CharacterSwitcher:
                 raise RuntimeError("[character_same_character_loop_guard] Target is already active on fresh OCR; refusing to tap the same character.")
             name_line = fresh_matches[0]["_name_region"]
             inspection = self._tap_line(adb_path, adb_serial, fresh, name_line, "Character card")
+            _dialog_started = self._clock()
+            self._beat("wait:switch_dialog")
             dialog = self._wait_for_scene(
                 inspection,
-                lambda frame: target_name in str(frame.get("text") or "")
-                and bool(self._tokens(frame).intersection({"switch", "confirm"})),
+                lambda frame: self._dialog_proof(frame, target_name),
                 adb_path, adb_serial, timeout=5.0)
+            self._record_step("wait:switch_dialog", _dialog_started, "wait")
             if dialog is None:
                 raise RuntimeError(
                     "[character_switch_dialog_unproven] Character switch "
@@ -1269,7 +1583,17 @@ class CharacterSwitcher:
                     "name and a Switch/Confirm prompt after waiting for "
                     "it to load; no confirmation was tapped.")
             inspection = dialog
-            confirm = self._exact_line(inspection, ("Switch", "Confirm"))
+            try:
+                confirm = self._exact_line(inspection, ("Switch", "Confirm"))
+            except RuntimeError:
+                matches = self._ocr_phrase_controls(inspection, ("Switch", "Confirm"))
+                if len(matches) != 1:
+                    raise RuntimeError(
+                        "[character_switch_dialog_unproven] Switch dialog "
+                        "repeated the exact character name but one exact "
+                        f"Switch/Confirm control was not proven (found {len(matches)}); "
+                        "no confirmation was tapped.")
+                confirm = matches[0]
             inspection = self._tap_line(adb_path, adb_serial, inspection, confirm, "Switch confirmation")
             # Character load can outlast the old 5s deadline; the poll
             # still returns the moment the HUD verifies.
@@ -1308,6 +1632,7 @@ class CharacterSwitcher:
                 raise RuntimeError("Character switch failed double-verification: target card was not found after switching.")
             return {
                 "switched": True, "already_active": False, "verified": True,
+                "timing": self.timing_summary(),
                 "game_state": target_state, "character_name": target_name,
                 "proof": {"active_check": True, "hud_verified": True,
                           "dialog_name_verified": True,

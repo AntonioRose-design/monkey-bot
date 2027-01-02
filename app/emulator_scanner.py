@@ -2010,7 +2010,8 @@ def resolve_ldplayer_adb_port(
 
 
 def capture_ldplayer_screen(
-    adb_path: str, adb_serial: str | int, max_width: int = 480, timeout: int = 15
+    adb_path: str, adb_serial: str | int, max_width: int = 480, timeout: int = 15,
+    priority: str = "routine",
 ) -> tuple[bytes, int, int]:
     """Capture a PNG frame with the exact serial and return a width-limited JPEG."""
     if isinstance(adb_serial, int):
@@ -2034,7 +2035,7 @@ def capture_ldplayer_screen(
     from .adb_transport import capture_png
     serial = canonical_serial_for(str(adb), serial)
     png_bytes = capture_png(str(adb), serial, timeout=timeout,
-                            subprocess_runner=run_hidden)
+                            subprocess_runner=run_hidden, priority=priority)
 
 
     try:

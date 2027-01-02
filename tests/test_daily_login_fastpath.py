@@ -20,7 +20,8 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
         self.assertNotIn("self._capture_inspection(", self.daily_login_source)
         self.assertNotIn("self._tap_verified_region(", self.daily_login_source)
         self.assertIn("self.harvester._ocr_scan(image, include_words=True)", self.daily_login_source)
-        self.assertIn("self._sleep(0.35)", self.daily_login_source)
+        self.assertIn("capture_stable(", self.daily_login_source)
+        self.assertNotIn("self._sleep(0.35)", self.daily_login_source)
         self.assertIn("run_adb_command(", self.daily_login_source)
 
     def test_run_now_dispatch_precedes_saved_recording_and_generic_preflight(self):
@@ -50,7 +51,7 @@ class DailyLoginFastPathSourceTests(unittest.TestCase):
         self.assertIn("self.resource_guardian.evaluate_action(", self.daily_login_source)
         self.assertIn("PAID_PASS_BLOCKLIST", self.daily_login_source)
         self.assertIn("range(6)", self.daily_login_source)
-        self.assertIn("self._sleep(0.6)", self.daily_login_source)
+        self.assertIn("capture_stable(0.6)", self.daily_login_source)
         self.assertIn("nest_hud_gift_center_ladybug_anchor(inspection)", self.daily_login_source)
         self.assertIn("self._tap(adb_path, adb_serial, round(image.width*.075), round(image.height*.042))", self.daily_login_source)
         self.assertIn("six animation checks", self.daily_login_source)

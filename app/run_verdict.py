@@ -68,7 +68,23 @@ EVIDENCE_KEYS = _ACTION_EVIDENCE_KEYS + _ACTION_LIST_KEYS + (
     "returned_to_nest", "claim_attempts_unverified",
     "shield_seconds_before", "shield_seconds_after",
     "owned_shield_count_before", "owned_shield_count_after",
+    "timing", "blocked_then_recovered", "routine_isolation",
 )
+
+# Timing budgets for every catalog routine live in routine_timing:
+# near-instant, not too fast; over typical reads slow, over hard or a
+# hard step reads slow_step, never clean-fast, no clean proof credit.
+SLOW_LABEL = "slow"
+SLOW_STEP_LABEL = "slow_step"
+BLOCKED_RECOVERED_LABEL = "blocked_then_recovered"
+_NON_PROOF_LABELS = _NON_PROOF_LABELS | {
+    SLOW_LABEL, SLOW_STEP_LABEL, BLOCKED_RECOVERED_LABEL}
+
+
+def timing_assessment(routine_key, duration_ms, result):
+    from .routine_timing import assess_timing
+    key = ROUTINE_ALIASES.get(str(routine_key), str(routine_key))
+    return assess_timing(key, duration_ms, result)
 
 
 def _as_count(value) -> int | None:
@@ -132,6 +148,11 @@ def _counts_toward_proof(result: dict, label=None, routine_key='') -> bool:
     (not skipped, not truncated, not a verified no-op without productive
     evidence) counts as a clean proof run.  Missing evidence never counts."""
     if _capture_truncated(result, label):
+        return False
+    if str(label or "") in (SLOW_LABEL, SLOW_STEP_LABEL,
+                             BLOCKED_RECOVERED_LABEL):
+        return False
+    if result.get("blocked_then_recovered") is True:
         return False
     count, skipped, productive = _action_evidence(result)
     if skipped:
@@ -252,15 +273,54 @@ def _neutral_noop(result, attempted):
 
 _lock = threading.Lock()
 _heartbeats: dict[str, dict] = {}
+_terminal_timeouts: dict[str, dict] = {}
 
 
 def beat(run_key: str, step: str, detail: str = "") -> None:
+    """Progress heartbeat: every real capture/tap/wait/step resets age.
+
+    Live 2027-01-02: Scan Characters made progress for 80s through
+    CharacterSwitcher captures that never beat, so the watchdog read a
+    45s-old "capture" step and terminally timed out a working run.
+    Beats are tied to work, never a dumb timer, so a truly hung thread
+    still stalls.
+    """
     with _lock:
+        previous = _heartbeats.get(str(run_key)) or {}
         _heartbeats[str(run_key)] = {
             "step": str(step)[:120], "detail": str(detail)[:240],
             "at": time.monotonic(),
             "wall": datetime.now(timezone.utc).isoformat(),
+            "progress": int(previous.get("progress") or 0) + 1,
         }
+
+
+def mark_terminal_timeout(run_key: str, reason: str) -> None:
+    """Fence a run the watchdog already terminally failed.
+
+    The child thread cannot be killed; if it later finishes, its late
+    success must never emit PASS or earn streak/proof credit.
+    """
+    with _lock:
+        _terminal_timeouts[str(run_key)] = {
+            "reason": str(reason)[:240], "at": time.monotonic(),
+            "wall": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+def consume_terminal_timeout(run_key: str, started_monotonic=None):
+    """Return and clear the fence for the run that started before it."""
+    with _lock:
+        entry = _terminal_timeouts.get(str(run_key))
+        if not entry:
+            return None
+        if started_monotonic is not None:
+            try:
+                if float(started_monotonic) > float(entry["at"]):
+                    return None
+            except (TypeError, ValueError):
+                pass
+        return _terminal_timeouts.pop(str(run_key), None)
 
 
 def heartbeat(run_key: str) -> dict | None:
@@ -348,6 +408,13 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
     delta = (diamonds_after - diamonds_before
              if diamonds_before is not None and diamonds_after is not None else None)
     verdict = "pass" if outcome == "success" else "fail"
+    terminal_timeout = bool(
+        result.get("terminal_timeout") is True
+        or str(label or "") == "routine_timeout_no_heartbeat")
+    if terminal_timeout:
+        # Late completion after a terminal watchdog timeout/quarantine
+        # is a failure forever: no PASS, no streak, no proof credit.
+        verdict, label = "fail", "routine_timeout_no_heartbeat"
     action_count, skipped, productive = _action_evidence(result)
     requirement, productive_met, attempted = productive_requirement(
         routine_key, result)
@@ -370,6 +437,20 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         streak_neutral = _neutral_noop(result, attempted)
     elif verdict == "pass":
         counts_toward_proof = True
+    timing_info = timing_assessment(routine_key, duration_ms, result)
+    blocked_recovered = bool(
+        result.get("blocked_then_recovered") is True
+        or (isinstance(result.get("routine_isolation"), dict)
+            and result["routine_isolation"].get("actions")))
+    if verdict == "pass" and blocked_recovered:
+        # Guard/isolation blocked, then the executor acted: recovered,
+        # never clean, zero proof credit (2027-01-02 live shape).
+        label = BLOCKED_RECOVERED_LABEL
+        counts_toward_proof = False
+    elif verdict == "pass" and timing_info["speed_class"] in (
+            SLOW_LABEL, SLOW_STEP_LABEL):
+        label = timing_info["speed_class"]
+        counts_toward_proof = False
     streak = streak_for(routine_key)
     streak_after = (streak + 1 if counts_toward_proof
                     else streak if streak_neutral else 0)
@@ -391,11 +472,19 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "productive_requirement": requirement,
         "productive_met": productive_met,
         "streak_neutral": streak_neutral,
+        "speed_class": timing_info["speed_class"],
+        "clean_fast": timing_info["clean_fast"],
+        "slow_steps": timing_info["slow_steps"],
+        "timing_budgets_ms": timing_info["budgets_ms"],
+        "timing": timing_info.get("timing") or {},
+        "blocked_then_recovered": blocked_recovered,
+        "terminal_timeout": terminal_timeout,
         "proven": counts_toward_proof and streak_after >= PROVEN_STREAK,
         "finished_at": datetime.now(timezone.utc).isoformat(),
-        "delivery": {"state": "pending"
+        "delivery": ({"state": "pending"}
                      if _delivery_config()[0] is not None
-                     else "not_configured"},
+                     else {"state": "not_configured",
+                           "reason": _delivery_config()[2]}),
     }
 
 
@@ -403,8 +492,10 @@ def verdict_line(v: dict) -> str:
     diamonds = ("diamonds ?" if v["diamonds_before"] is None else
                 f"diamonds {v['diamonds_before']}->{v['diamonds_after']} "
                 f"(delta {v['diamonds_delta']})")
+    speed = v.get("speed_class")
+    speed_text = f" speed={speed}" if speed and speed != "not_measured" else ""
     return (f"VERDICT {v['verdict'].upper()} [{v['label']}] "
-            f"{v['routine_key']} {v['duration_s']}s {diamonds} "
+            f"{v['routine_key']} {v['duration_s']}s{speed_text} {diamonds} "
             f"streak {v['streak_after']}/{PROVEN_STREAK}"
             f"{' PROVEN' if v['proven'] else ''} "
             f"screenshot={v['screenshot'] or 'none'} "

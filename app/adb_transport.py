@@ -129,7 +129,39 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_IEND_TRAILER = b"\x00\x00\x00\x00IEND\xaeB`\x82"
 ADB_CAPTURE_TRUNCATED = "adb_capture_truncated"
 _CAPTURE_LOCKS = {}
+_CAPTURE_STATE = {}
 _CAPTURE_LOCKS_GUARD = threading.RLock()
+
+
+class CaptureDeferred(RuntimeError):
+    """Preview capture deferred: a routine owns this serial right now.
+
+    The live preview refreshed every 400ms on the same per-serial lock
+    as routine captures, so preview and routine queued behind each
+    other and every routine action dragged (Beard live 2027-01-02).
+    Preview is expendable; routine proof is not. A preview capture
+    that would contend with a waiting/active routine capture defers
+    immediately instead of queueing ahead of it.
+    """
+
+    code = "preview_deferred_routine_running"
+
+
+def _capture_state_for(serial):
+    with _CAPTURE_LOCKS_GUARD:
+        state = _CAPTURE_STATE.get(serial)
+        if state is None:
+            state = {"routine_waiting": 0, "routine_active": 0,
+                     "preview_active": 0}
+            _CAPTURE_STATE[serial] = state
+        return state
+
+
+def capture_priority_state(serial):
+    """Snapshot of per-serial capture contention (tests/monitor)."""
+    with _CAPTURE_LOCKS_GUARD:
+        return dict(_capture_state_for(canonical_adb_serial(serial)))
+
 _CAPTURE_BACKOFF_SECONDS = (0.25, 0.5)
 
 
@@ -183,7 +215,8 @@ def _capture_lock_for(serial):
 
 
 def capture_png(adb_path, serial, timeout=15, *, attempts=3,
-                socket_client=None, subprocess_runner=None, sleeper=None):
+                socket_client=None, subprocess_runner=None, sleeper=None,
+                priority="routine"):
     """The one ADB screen-capture path for every caller (Beard, 2026-12-26).
 
     A partial/empty socket stream used to be returned as success and die
@@ -195,13 +228,62 @@ def capture_png(adb_path, serial, timeout=15, *, attempts=3,
     [adb_capture_truncated] failure with byte-count/tail/transport
     evidence instead of returning partial bytes.
     """
-    from .adb_stability import (
-        ADB_SERVER_VERSION_MISMATCH, RETRYABLE_CODES, classify_adb_error,
-    )
     canonical = canonical_adb_serial(serial)
     sleep = sleeper or time.sleep
     total_attempts = max(1, int(attempts))
+    is_preview = str(priority or "routine").casefold() == "preview"
+    state = _capture_state_for(canonical)
+    with _CAPTURE_LOCKS_GUARD:
+        if is_preview and (state["routine_waiting"] or state["routine_active"]):
+            raise CaptureDeferred(
+                "[preview_deferred_routine_running] Live preview paused "
+                "for this slot while a routine capture owns the serial; "
+                "the last frame stays on screen.")
+        if is_preview:
+            state["preview_active"] += 1
+        else:
+            state["routine_waiting"] += 1
+    try:
+        return _capture_png_locked(
+            adb_path, canonical, timeout=timeout, attempts=total_attempts,
+            socket_client=socket_client,
+            subprocess_runner=subprocess_runner, sleep=sleep,
+            state=state, is_preview=is_preview)
+    finally:
+        with _CAPTURE_LOCKS_GUARD:
+            if is_preview:
+                state["preview_active"] = max(0, state["preview_active"] - 1)
+
+
+def _capture_png_locked(adb_path, canonical, *, timeout, attempts,
+                        socket_client, subprocess_runner, sleep,
+                        state, is_preview):
+    total_attempts = attempts
     with _capture_lock_for(canonical):
+        if not is_preview:
+            with _CAPTURE_LOCKS_GUARD:
+                state["routine_waiting"] = max(
+                    0, state["routine_waiting"] - 1)
+                state["routine_active"] += 1
+        try:
+            return _capture_png_attempts(
+                adb_path, canonical, timeout=timeout,
+                total_attempts=total_attempts,
+                socket_client=socket_client,
+                subprocess_runner=subprocess_runner, sleep=sleep)
+        finally:
+            if not is_preview:
+                with _CAPTURE_LOCKS_GUARD:
+                    state["routine_active"] = max(
+                        0, state["routine_active"] - 1)
+
+
+def _capture_png_attempts(adb_path, canonical, *, timeout, total_attempts,
+                          socket_client, subprocess_runner, sleep):
+    from .adb_stability import (
+        ADB_SERVER_VERSION_MISMATCH, RETRYABLE_CODES, classify_adb_error,
+    )
+    if True:
         last_detail = "no capture attempt ran"
         last_bytes = b""
         last_transport = ""
