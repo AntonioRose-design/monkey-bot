@@ -663,7 +663,9 @@ class RotationScheduler:
         no emulator close.
         """
         from .main import harvester
-        switcher = CharacterSwitcher()
+        from .run_verdict import beat as _beat
+        switcher = CharacterSwitcher(
+            progress_callback=lambda step: _beat(instance_id, step))
         # Exact identity guard before any tap/task: exactly one active
         # character, no duplicate (State, Name) identities.
         ordered = ordered_rotation_characters(characters)

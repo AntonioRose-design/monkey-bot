@@ -1372,9 +1372,16 @@ class DirectADBExecutor:
             verdict["evidence_chain"] = _chain
             metadata["verdict"] = verdict
             emit_verdict(verdict)
-            clear_heartbeat(instance_id)
         except Exception:
             _finalize_chain()
+        finally:
+            # Fence/heartbeat never leak into the next run, even when
+            # verdict emit fails.
+            try:
+                from .run_verdict import clear_heartbeat as _clear_hb
+                _clear_hb(instance_id)
+            except Exception:
+                pass
         safe_finish_routine_run(
             context.get("run_id"), outcome, duration_ms=duration_ms,
             popup_count=context.get("popup_count", 0),
@@ -1401,14 +1408,14 @@ class DirectADBExecutor:
             return stack[-1] if stack else None
 
     def _check_deadline(self, instance_id: str, where: str = "") -> None:
+        context = self._active_deadline(instance_id)
+        if context is not None:
+            context.check(where)
         try:
             from .run_verdict import beat as _beat
             _beat(instance_id, where or "boundary")
         except Exception:
             pass
-        context = self._active_deadline(instance_id)
-        if context is not None:
-            context.check(where)
 
     def cancel_routine(self, instance_id: str, reason: str) -> bool:
         """Cancel the active routine on one slot at its next boundary."""

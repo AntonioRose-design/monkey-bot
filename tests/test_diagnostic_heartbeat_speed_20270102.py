@@ -81,6 +81,9 @@ class FrameReuseTests(unittest.TestCase):
         self.assertEqual(len(captures), 1)  # no dimension recapture
         machine._frame()
         self.assertEqual(len(captures), 2)  # tap invalidated
+        machine.tap_normalized(0.5, 0.5, "again")
+        machine.tap_normalized(0.5, 0.5, "third")
+        self.assertEqual(len(captures), 3)  # second tap saw fresh frame
 
 
 if __name__ == "__main__":

@@ -50,13 +50,13 @@ class BaseRoutineStateMachine:
 
     def _frame(self,fresh=False):
         self._check_deadline("capture")
-        # Frame bus: reuse a <=1.5s frame with no tap since. Every tap
+        # Frame bus: reuse a <=0.6s frame with no tap since. Every tap
         # invalidates, waits poll fresh, so reuse never authorizes a
         # tap from a pre-tap frame (2027-01-02: Alliance paid a full
         # capture+OCR for frame_text, tap_label, and tap dimensions).
         if (not fresh and self.last_frame is not None
                 and self._last_frame_at is not None
-                and self._clock()-self._last_frame_at<=1.5):
+                and self._clock()-self._last_frame_at<=0.6):
             return self.last_frame
         frame=self.capture()
         if not isinstance(frame,Image.Image): raise TypeError("capture() must return a PIL.Image.Image")
@@ -156,7 +156,10 @@ class BaseRoutineStateMachine:
     def tap_normalized(self,x_norm,y_norm,label,*,ocr_text="",paid_whitelisted=False):
         self._check_deadline("tap")
         self._guard_target(label,ocr_text=ocr_text,paid_whitelisted=paid_whitelisted)
-        frame=self.last_frame or self._frame(); x,y=float(x_norm),float(y_norm)
+        # A tap after invalidation must see a fresh frame; stale
+        # dimensions alone never authorize it.
+        frame=self._frame() if self._last_frame_at is None else self.last_frame
+        x,y=float(x_norm),float(y_norm)
         if not(0<=x<=1 and 0<=y<=1): raise ValueError("Normalized tap coordinates must be within 0..1.")
         result=self.tap_callback(round(x*(frame.width-1)),round(y*(frame.height-1)),str(label))
         self.invalidate_frame()
@@ -194,7 +197,7 @@ class BaseRoutineStateMachine:
         for _ in range(max(0,min(3,int(max_presses)))):
             self._check_deadline("back")
             if predicate(): return True
-            self.press_back_callback(.075,.042); self._suppress_static_menu_freeze(); self.log("pressed in-game back arrow")
+            self.press_back_callback(.075,.042); self.invalidate_frame(); self._suppress_static_menu_freeze(); self.log("pressed in-game back arrow")
         return bool(predicate())
 
     def dismiss_reward_popup(self):
