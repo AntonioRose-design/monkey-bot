@@ -240,6 +240,23 @@ _FAILURE_CODE_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("gift_center_return_failed", (r"gift_center_return_failed",
                                    r"did not return to.*gift center")),
     ("daily_login_blocked", (r"daily login rewards (?:blocked|paused|refused|could not)",)),
+    # Diagnostic 2027-01-02: these reached the verdict as "unknown".
+    ("routine_timeout_no_heartbeat",
+     (r"routine_timeout_no_heartbeat",)),
+    ("character_switch_dialog_unproven",
+     (r"character_switch_dialog_unproven",)),
+    ("character_switch_hud_unproven",
+     (r"character_switch_hud_unproven",)),
+    ("character_identity_unproven", (r"character_identity_unproven",)),
+    ("character_target_not_found", (r"character_target_not_found",)),
+    ("character_roster_not_recognized",
+     (r"character_roster_not_recognized",)),
+    ("scan_characters_identity_incomplete",
+     (r"scan_characters_identity_incomplete",)),
+    ("scan_characters_identity_ambiguous",
+     (r"scan_characters_identity_ambiguous",)),
+    ("scan_characters_active_identity_unproven",
+     (r"scan_characters_active_identity_unproven",)),
     ("routine_deadline", (r"routine deadline exceeded",)),
     ("routine_cancelled", (r"routine cancelled",)),
     ("wait_timeout", (r"wait-for-condition timed out",)),
@@ -312,7 +329,8 @@ def outcome_for_failure(error: Any, failure_class: str | None) -> str:
     code = failure_code_for(error, failure_class)
     if code == "stopped":
         return "stopped"
-    if code in ("wait_timeout", "routine_deadline"):
+    if code in ("wait_timeout", "routine_deadline",
+                "routine_timeout_no_heartbeat"):
         return "timeout"
     if failure_class == "safety":
         return "safety_block"

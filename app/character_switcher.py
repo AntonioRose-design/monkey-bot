@@ -274,6 +274,67 @@ def parse_character_cards(data: dict[str, Any], width: int, height: int, image=N
             "text": full_text, "lines": lines}
 
 
+def switch_dialog_proof(inspection: dict, target_name: str) -> dict[str, Any]:
+    """Prove a Switch dialog repeats the exact target identity.
+
+    Exact name, character for character, in the frame text, a grouped
+    OCR line, or the raw OCR word sequence of one line (a name split
+    across word boxes is still the exact name; a near-identical or
+    case-different name is a different character and never proves).
+    Both Switch and Confirm anchors must be present, and a Confirm /
+    Switch control must resolve to one unambiguous tap box, including
+    when Cancel and Confirm share one grouped OCR line.
+    """
+    target = str(target_name or "").strip()
+    lines = [str(line.get("text") or "")
+             for line in inspection.get("lines", []) or []
+             if isinstance(line, dict)]
+    texts = [str(inspection.get("text") or ""), *lines]
+    data = inspection.get("ocr_data")
+    if isinstance(data, dict) and isinstance(data.get("text"), (list, tuple)):
+        grouped: dict[tuple[int, int, int], list[str]] = {}
+        count = len(data["text"])
+        for index in range(count):
+            word = str(data["text"][index] or "").strip()
+            if not word:
+                continue
+            try:
+                key = (
+                    int(data.get("block_num", [0] * count)[index]),
+                    int(data.get("par_num", [0] * count)[index]),
+                    int(data.get("line_num", list(range(count)))[index]),
+                )
+            except (TypeError, ValueError, IndexError):
+                continue
+            grouped.setdefault(key, []).append(word)
+        texts.extend(" ".join(words) for words in grouped.values())
+    # Whitespace-normalized exact match: OCR spacing inside the exact
+    # name may vary, its characters may not.
+    def _squeeze(value: str) -> str:
+        return re.sub(r"\s+", " ", str(value or "")).strip()
+
+    exact_name = bool(target) and any(
+        target in text or _squeeze(target) in _squeeze(text)
+        for text in texts)
+    tokens = set()
+    for text in texts:
+        tokens.update(_norm(word) for word in re.split(
+            r"[^A-Za-z0-9]+", text) if word)
+    evidences = []
+    if exact_name:
+        evidences.append("exact_character_name")
+    if "switch" in tokens:
+        evidences.append("switch_anchor")
+    if "confirm" in tokens:
+        evidences.append("confirm_anchor")
+    return {
+        "proven": exact_name and "switch" in tokens and "confirm" in tokens,
+        "evidences": evidences,
+        "exact_name": exact_name,
+        "observed": " | ".join(t for t in lines if t)[:240],
+    }
+
+
 class CharacterSwitcher:
     """OCR-first LDPlayer controller for Ant Legion's Manage Char. screen."""
 
@@ -284,8 +345,12 @@ class CharacterSwitcher:
         *,
         template_dir: str | Path | None = None,
         template_scorer: Callable[[Any, dict[str, Any], list[Path]], float | None] | None = None,
+        progress: Callable[..., None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self._sleep = sleeper
+        self._progress = progress
+        self._clock = clock
         self.confidence_floor = float(confidence_floor)
         self.template_dir = Path(template_dir).expanduser() if template_dir else None
         self._template_scorer = template_scorer
@@ -305,9 +370,31 @@ class CharacterSwitcher:
             raise RuntimeError((stderr or stdout or "ADB command failed.").strip()[:300])
         return result.stdout or b""
 
+    def _beat(self, step: str, detail: str = "",
+              inspection: dict | None = None) -> None:
+        """Progress heartbeat: age resets on completed substeps only."""
+        if self._progress is None:
+            return
+        try:
+            self._progress(step, detail, inspection)
+        except TypeError:
+            try:
+                self._progress(step, detail)
+            except Exception:
+                pass
+        except Exception as exc:
+            # Cancellation / deadline / terminal fence must abort the
+            # switch at this boundary, never be swallowed as telemetry.
+            if type(exc).__name__ in {
+                    "RoutineCancelledError", "RoutineDeadlineError",
+                    "RoutineStallError"}:
+                raise
+
     def _capture(self, instance_id: str, adb_path: str, adb_serial: str) -> dict[str, Any]:
         from .adb_transport import capture_png
+        self._beat("character_capture_png", str(instance_id))
         png = capture_png(adb_path, adb_serial, timeout=15)
+        self._beat("character_capture_png_done", f"{len(png or b'')} bytes")
         try:
             import pytesseract
             from pytesseract import Output
@@ -324,13 +411,20 @@ class CharacterSwitcher:
             data = pytesseract.image_to_data(
                 image, lang="eng", config="--psm 11", output_type=Output.DICT, timeout=10,
             )
+            self._beat("character_capture_ocr_done")
             parsed = parse_character_cards(data, image.width, image.height, image)
+            self._beat("character_capture_parse_done",
+                       f"{len(parsed.get('cards') or [])} cards")
             parsed.update({
                 "image": image,
                 "fingerprint": _fingerprint(image),
                 "ocr_data": data,
                 "ocr_available": True,
             })
+            # Remember the freshest frame for the terminal screenshot;
+            # a switch failure must never end with screenshot=null
+            # while a captured frame exists.
+            self._beat("character_frame", str(instance_id), parsed)
             return parsed
         except RuntimeError:
             raise
@@ -371,6 +465,26 @@ class CharacterSwitcher:
                 f"Character navigation stopped: expected one unambiguous OCR control ({', '.join(labels)}), found {len(matches)}."
             )
         return matches[0]
+
+    def _confirm_control(self, inspection: dict) -> dict[str, Any]:
+        """One unambiguous Switch/Confirm tap box, grouped line or not."""
+        try:
+            return self._exact_line(inspection, ("Switch", "Confirm"))
+        except RuntimeError:
+            matches = self._ocr_phrase_controls(
+                inspection, ("Confirm", "Switch"))
+            # A dialog title Switch plus a Confirm button is two word
+            # matches; the button is Confirm. Only a lone Switch word
+            # is the control when no Confirm exists.
+            confirms = [m for m in matches
+                        if _norm(str(m.get("text") or "")) == "confirm"]
+            chosen = confirms if confirms else matches
+            if len(chosen) != 1:
+                raise RuntimeError(
+                    "Character navigation stopped: expected one "
+                    "unambiguous OCR control (Switch, Confirm), "
+                    f"found {len(chosen)}.")
+            return chosen[0]
 
     def _manage_char_ocr_region(self, inspection: dict) -> dict[str, Any] | None:
         """Match common Manage Char OCR variants, including two nearby partial tokens."""
@@ -882,70 +996,76 @@ class CharacterSwitcher:
                         timeout=5.0):
         """Wait-for-condition: poll captures until predicate holds.
 
-        A single frame 0.45s after a tap catches drawer/roster/loading
-        animations mid-flight (OzBeardfarm4 "did not open recognizable
-        roster"); polling returns as soon as the scene proves itself
-        and only spends the full deadline on a real failure.  An
-        exit-game prompt met while waiting is Cancelled, never OK'd.
-        Returns the proving inspection, or None on timeout.
+        Timeout is wall clock, capture time included. The old wait
+        counted only sleep slices, so a 5s dialog wait with multi-second
+        captures burned minutes (diagnostic Switch 219.5s, quarantine
+        165s). A poll cap also bounds fake-clock callers. Every poll
+        beats progress. Exit prompt is Cancelled, never OK'd. Returns
+        the proving inspection, or None on timeout.
         """
-        waited = 0.0
+        deadline = self._clock() + max(0.0, float(timeout))
+        max_polls = int(max(0.0, float(timeout)) / 0.4) + 2
         current = inspection
         exit_dismissals = 0
+        polls = 0
         while True:
             if self._looks_like_exit_prompt(current) and exit_dismissals < 2:
                 exit_dismissals += 1
                 current = self._dismiss_exit_prompt(current, adb_path, adb_serial)
                 continue
+            polls += 1
+            self._beat("character_wait_scene", f"poll {polls}", current)
             if predicate(current):
                 return current
-            if waited >= timeout:
+            if polls >= max_polls or self._clock() >= deadline:
                 return None
-            step = min(0.4, timeout - waited)
-            self._sleep(step)
-            waited += step
+            self._sleep(min(0.4, max(0.0, deadline - self._clock())))
             current = self._capture("character-switch", adb_path, adb_serial)
 
     def _wait_for_control(self, inspection, resolver, adb_path, adb_serial,
                           timeout=4.0):
         """Poll until a control resolves by OCR/template, not fixed anchor.
 
-        The fixed-anchor fallbacks in _settings_control /
-        _manage_char_control stay as a last resort after the full
-        wait, so a tap never lands mid-animation on a guessed point
-        while the real labelled control was about to appear.
+        Wall-clock timeout, capture time included, plus a poll cap.
+        Fixed-anchor fallbacks stay a last resort after the full wait.
         """
-        waited = 0.0
+        deadline = self._clock() + max(0.0, float(timeout))
+        max_polls = int(max(0.0, float(timeout)) / 0.4) + 2
         current = inspection
         exit_dismissals = 0
+        polls = 0
         while True:
             if self._looks_like_exit_prompt(current) and exit_dismissals < 2:
                 exit_dismissals += 1
                 current = self._dismiss_exit_prompt(current, adb_path, adb_serial)
                 continue
+            polls += 1
+            self._beat("character_wait_control", f"poll {polls}", current)
             control = resolver(current)
             if not str(control.get("match_method") or "").startswith("fixed_"):
                 return current, control
-            if waited >= timeout:
+            if polls >= max_polls or self._clock() >= deadline:
                 return current, control
-            step = min(0.4, timeout - waited)
-            self._sleep(step)
-            waited += step
+            self._sleep(min(0.4, max(0.0, deadline - self._clock())))
             current = self._capture("character-switch", adb_path, adb_serial)
 
     def _wait_for_hud(self, instance_id, adb_path, adb_serial, timeout=5.0):
-        """Poll for a stable Nest HUD; return as soon as it verifies."""
-        waited = 0.0
+        """Poll for a stable Nest HUD; wall-clock timeout, capture included."""
+        deadline = self._clock() + max(0.0, float(timeout))
+        max_polls = int(max(0.0, float(timeout))) + 2
         exit_dismissals = 0
+        polls = 0
         hud = self._capture(instance_id, adb_path, adb_serial)
-        while not self._looks_like_hud(hud) and waited < timeout:
+        while not self._looks_like_hud(hud):
             if self._looks_like_exit_prompt(hud) and exit_dismissals < 2:
                 exit_dismissals += 1
                 hud = self._dismiss_exit_prompt(hud, adb_path, adb_serial)
                 continue
-            step = min(1.0, timeout - waited)
-            self._sleep(step)
-            waited += step
+            polls += 1
+            self._beat("character_wait_hud", f"poll {polls}", hud)
+            if polls >= max_polls or self._clock() >= deadline:
+                break
+            self._sleep(min(1.0, max(0.0, deadline - self._clock())))
             hud = self._capture(instance_id, adb_path, adb_serial)
         return hud
 
@@ -1063,7 +1183,9 @@ class CharacterSwitcher:
         discovered: dict[tuple[str, str], dict] = {}
         reached_bottom = False
         no_progress_scrolls = 0
-        for _ in range(limit):
+        for _scroll in range(limit):
+            self._beat("scan_roster_scroll", f"frame {_scroll + 1}",
+                       inspection)
             before_count = len(discovered)
             parsed = parse_character_cards(
                 self._ocr_data_from_inspection(inspection),
@@ -1257,19 +1379,32 @@ class CharacterSwitcher:
                 raise RuntimeError("[character_same_character_loop_guard] Target is already active on fresh OCR; refusing to tap the same character.")
             name_line = fresh_matches[0]["_name_region"]
             inspection = self._tap_line(adb_path, adb_serial, fresh, name_line, "Character card")
+            # 12s wall budget: at diagnostic capture speeds that is
+            # at least three fresh frames, and the first proving frame
+            # returns immediately. Proof needs the exact name plus
+            # both Switch and Confirm anchors.
+            _last_dialog_frame = [inspection]
+
+            def _dialog_proven(frame):
+                _last_dialog_frame[0] = frame
+                return switch_dialog_proof(frame, target_name)["proven"]
+
             dialog = self._wait_for_scene(
-                inspection,
-                lambda frame: target_name in str(frame.get("text") or "")
-                and bool(self._tokens(frame).intersection({"switch", "confirm"})),
-                adb_path, adb_serial, timeout=5.0)
+                inspection, _dialog_proven,
+                adb_path, adb_serial, timeout=12.0)
             if dialog is None:
+                proof = switch_dialog_proof(
+                    _last_dialog_frame[0], target_name)
                 raise RuntimeError(
                     "[character_switch_dialog_unproven] Character switch "
                     "stopped: dialog did not repeat the exact character "
-                    "name and a Switch/Confirm prompt after waiting for "
-                    "it to load; no confirmation was tapped.")
+                    "name with Switch and Confirm anchors within the "
+                    "12s wall budget "
+                    f"(evidences={proof['evidences']}; "
+                    f"observed={proof['observed']!r}); "
+                    "no confirmation was tapped.")
             inspection = dialog
-            confirm = self._exact_line(inspection, ("Switch", "Confirm"))
+            confirm = self._confirm_control(inspection)
             inspection = self._tap_line(adb_path, adb_serial, inspection, confirm, "Switch confirmation")
             # Character load can outlast the old 5s deadline; the poll
             # still returns the moment the HUD verifies.
