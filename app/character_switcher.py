@@ -872,6 +872,21 @@ class CharacterSwitcher:
             tokens.add("quests")
         return tokens
 
+    @staticmethod
+    def _dialog_proves_exact_name(frame: dict, target_name: str) -> bool:
+        """Exact identity in switch dialog, character for character.
+
+        Case is identity. Extra letter, digit, underscore, or prefix
+        makes a different character and must not prove the dialog.
+        Only whitespace runs normalize, for OCR line wrapping.
+        """
+        target = re.sub(r"\s+", " ", str(target_name or "")).strip()
+        if not target:
+            return False
+        text = re.sub(r"\s+", " ", str(frame.get("text") or ""))
+        pattern = r"(?<![A-Za-z0-9_])" + re.escape(target) + r"(?![A-Za-z0-9_])"
+        return re.search(pattern, text) is not None
+
     def _looks_like_exit_prompt(self, inspection: dict) -> bool:
         tokens = self._tokens(inspection)
         text = str(inspection.get("text") or "").casefold()
@@ -1299,8 +1314,7 @@ class CharacterSwitcher:
             inspection = self._tap_line(adb_path, adb_serial, fresh, name_line, "Character card")
             dialog = self._wait_for_scene(
                 inspection,
-                lambda frame: target_name.casefold() in re.sub(
-                    r"\s+", " ", str(frame.get("text") or "")).casefold()
+                lambda frame: self._dialog_proves_exact_name(frame, target_name)
                 and bool(self._tokens(frame).intersection({"switch", "confirm"})),
                 adb_path, adb_serial, timeout=5.0)
             if dialog is None:
