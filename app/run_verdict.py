@@ -48,16 +48,22 @@ _ACTION_EVIDENCE_KEYS = (
 # Productive evidence: work product, not mere navigation taps.  A verified
 # no-op may have navigation taps but, without any of these, it is an honest
 # terminal that must not build a clean-run proof streak.
+# Navigation, harvesting, and replay tap counts are not work product:
+# completed_steps is a saved-recording tap count, visited/screens/
+# buttons are traversal, completed_pins is a list length (the real
+# pheromone count is pins_completed). None earns proof credit.
 _PRODUCTIVE_EVIDENCE_KEYS = tuple(
     k for k in _ACTION_EVIDENCE_KEYS
-    if k not in ("tap_count", "action_count", "actions_taken"))
+    if k not in ("tap_count", "action_count", "actions_taken",
+                 "completed_steps", "visited_count", "screens_harvested",
+                 "buttons_harvested", "completed_pins"))
 _ACTION_LIST_KEYS = ("taps", "actions", "completed_actions",
                      "outcome_evidence", "visited_tasks", "go_destinations",
                      "characters", "roster", "milestones_claimed")
 # Every result key runtime_worker must copy into verdict metadata, so the
 # verdict (and later streak_for over stored metadata) sees all evidence.
 EVIDENCE_KEYS = _ACTION_EVIDENCE_KEYS + _ACTION_LIST_KEYS + (
-    "skipped", "already_done", "verified_noop", "already_claimed",
+    "executor", "diamond_spend", "attempts", "skipped", "already_done", "verified_noop", "already_claimed",
     "login_gift_already_claimed", "alliance_tech_already_done", "reason",
     "destination_proof", "capture_truncated", "ocr_truncated", "truncated",
     "claim_scan_completed", "milestone_chests_scanned", "status",
@@ -94,6 +100,38 @@ def _verified_noop(result: dict) -> bool:
     return str(result.get("label") or "") == "verified_noop"
 
 
+_OUTCOME_TOKEN_RE = re.compile(
+    r"claim|victor|march|dispatch|complet|verif|clear|sent|donat|help|"
+    r"gift|shield|harvest|collect|exchange|deposit|transport|gather|"
+    r"hunt|rally|arena|floor|answer|correct|defeat|win|reward|"
+    r"upgrade|train|heal|hatch|sweep|quest|milestone|gold|free",
+    re.IGNORECASE)
+
+
+def _outcome_evidence_entries(result: dict) -> list:
+    value = result.get("outcome_evidence")
+    entries = value if isinstance(value, (list, tuple, set)) else \
+        ([value] if value else [])
+    return [e for e in entries
+            if isinstance(e, str) and _OUTCOME_TOKEN_RE.search(e)]
+
+
+# Spend/confirmation-capable routines: a pass needs diamond evidence
+# (before/after counts or an explicit diamond_spend of 0 from the
+# guarded body). Missing diamond evidence is not proof of no spend.
+SPEND_CAPABLE_ROUTINES = frozenset({
+    "honey_jar", "merchant", "supply_caravan", "alliance_shop",
+    "gather_resources", "mantis_gathering", "hunt_predator",
+    "host_rally", "join_rally", "arena", "dark_cavern",
+    "in_game_quiz", "adventure", "event_center_sweep",
+    "mechanical_workshop", "insect_farm", "commander_info",
+    "specialized_ant", "beast_den", "hatch_special_ants",
+    "train_ants", "building_upgrading", "research", "heal_wounded",
+    "evolution_cave_legacy", "evolution_cave_odyssey",
+    "resource_output_boost", "pheromone",
+})
+
+
 def _action_evidence(result: dict) -> tuple[int | None, bool, int | None]:
     """(best explicit action count or None if unknown, skipped flag,
     best productive-evidence count or None if unknown)."""
@@ -113,8 +151,10 @@ def _action_evidence(result: dict) -> tuple[int | None, bool, int | None]:
     productive = [c for c in (_as_count(result.get(k))
                               for k in _PRODUCTIVE_EVIDENCE_KEYS)
                   if c is not None]
-    for k in ("outcome_evidence", "characters", "roster",
-              "milestones_claimed"):
+    # outcome_evidence counts only entries naming a real outcome;
+    # an arbitrary string ("x") is not evidence of work.
+    productive.append(len(_outcome_evidence_entries(result)))
+    for k in ("characters", "roster", "milestones_claimed"):
         value = result.get(k)
         if isinstance(value, (list, tuple, set)):
             productive.append(len(value))
@@ -156,6 +196,14 @@ def _capture_truncated(result: dict, label) -> bool:
 # attempted-but-unverified/zero outcome resets.
 ROUTINE_ALIASES = {"daily_quests": "daily_quest",
                    "auto_shield_defense": "shield"}
+# Mirror of visual_routine_recorder.PROTECTED_RECORDING_ROUTINES
+# (Beard 2027-01-02); gate tests assert the copies stay identical.
+# Replay of any of these earns no proof credit, and completed_steps
+# (a tap count) alone never satisfies a confirmation routine.
+PROTECTED_RECORDING_ROUTINES = frozenset({
+    "shield", "host_rally", "join_rally", "hunt_predator",
+    "arena", "dark_cavern", "in_game_quiz",
+})
 PRODUCTIVE_REQUIREMENTS = {
     "scan_characters": "characters_scanned>=1",
     "daily_quest": "gold_claims>=1 or milestone_claims>=1",
@@ -183,6 +231,22 @@ def productive_requirement(routine_key, result):
     """(requirement, met, attempted) for one result dict."""
     key = ROUTINE_ALIASES.get(str(routine_key), str(routine_key))
     req = PRODUCTIVE_REQUIREMENTS.get(key)
+    if str(result.get("executor") or "") == "saved_visual_recording":
+        # Replay taps are not a guarded body outcome for any routine.
+        return ("saved-recording replay earns no proof credit",
+                False, True)
+    if key in PROTECTED_RECORDING_ROUTINES and key != "shield":
+        attempts = result.get("attempts")
+        attempt_total = (sum(v for v in attempts.values()
+                             if isinstance(v, (int, float))
+                             and not isinstance(v, bool))
+                         if isinstance(attempts, dict) else 0)
+        met = bool(_outcome_evidence_entries(result)
+                   or _count(result, "completed_actions",
+                             "shop_items_claimed")
+                   or attempt_total >= 1)
+        return ("confirmation routine outcome evidence "
+                "(completed_steps alone never counts)"), met, met
     if key == "scan_characters":
         n = _count(result, "characters_scanned", "characters", "roster")
         return req, bool(n and n >= 1), bool(n)
@@ -222,7 +286,8 @@ def productive_requirement(routine_key, result):
         met = bool(n and n >= 1
                    and _evidence_list(result, "outcome_evidence"))
         return req, met, bool(n)
-    # Generic fallback: productive work product only, never taps alone.
+    # Generic fallback: productive work product only, never taps,
+    # navigation, harvesting, or replay step counts alone.
     _, _, productive = _action_evidence(result)
     return "productive outcome evidence (taps alone never count)", \
         bool(productive and productive > 0), bool(productive)
@@ -358,6 +423,12 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         verdict, label = "fail", CAPTURE_TRUNCATED_LABEL
     elif verdict == "pass" and delta is not None and delta < 0:
         verdict, label = "fail", "diamond_delta_negative"
+    elif verdict == "pass" and ROUTINE_ALIASES.get(
+            str(routine_key), str(routine_key)) in SPEND_CAPABLE_ROUTINES \
+            and delta is None and result.get("diamond_spend") != 0:
+        # Missing diamond evidence on a spend-capable routine fails
+        # closed; it is never treated as proof of no spend.
+        verdict, label = "fail", "diamond_evidence_missing"
     elif verdict == "pass" and skipped:
         # Skipped/verified-skip never earns credit, even with counts.
         verdict, label = "fail", ZERO_ACTION_LABEL

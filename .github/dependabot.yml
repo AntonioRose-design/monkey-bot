@@ -13,6 +13,19 @@ updates:
     groups:
       pip-minor-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # Python 3.11 ceiling: numpy 2.5 dropped 3.11 (2.5.5 needs 3.12+).
+      # Locks split 2.4.6 for <3.12 and 2.5.5 for >=3.12 on purpose.
+      # Remove only with a Python 3.12 move plus regenerated locks.
+      - dependency-name: "numpy"
+        versions: [">=2.5"]
+      # Vision guard: do not adopt OpenCV 5.x (or later majors) until
+      # routine vision is tested against it and both builds plus both
+      # locks move together. See constraints.txt.
+      - dependency-name: "opencv-python"
+        versions: [">=5"]
+      - dependency-name: "opencv-python-headless"
+        versions: [">=5"]
     labels: ["dependencies"]
   - package-ecosystem: "github-actions"
     directory: "/"
