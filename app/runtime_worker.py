@@ -579,7 +579,8 @@ def recording_replay_allowed(routine_key: str) -> bool:
 REPLAY_FORBIDDEN_TARGET_RE = re.compile(
     r"\b(?:buy|purchase|top[ -]?up|recharge|diamond|gem|rally|march|"
     r"hunt|attack|join|dispatch|gather|deposit|exchange|transport|"
-    r"confirm)\b|[$€£¥]", re.I)
+    r"confirm|challenge|fight|upgrade|hatch|execute|trade|loot)"
+    r"\b|[$€£¥]", re.I)
 
 
 def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") -> list[tuple[str, ...]] | None:
@@ -631,8 +632,9 @@ def routine_action_plan(routine_key: str, options: dict, screen_text: str = "") 
         return [(f"Level {level}",), ("Gather", "March")]
     if routine_key == "showdown_sweep":
         return [("Sweep",)] if re.search(r"quest", screen_text, re.IGNORECASE) else None
-    # Dark Cavern, quiz, rallies, arena and exploratory combat remain explicit
-    # human-confirmation workflows. No autonomous confirmation or guessed taps.
+    # No generic plan: rallies and hunt have no autonomous body, and
+    # arena, dark_cavern, and quiz run only through their dedicated
+    # guarded executors. Saved recordings never substitute for either.
     return None
 
 

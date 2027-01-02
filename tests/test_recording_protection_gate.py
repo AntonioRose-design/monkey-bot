@@ -241,7 +241,9 @@ class DispatchSkipGateTests(unittest.TestCase):
         from app.runtime_worker import REPLAY_FORBIDDEN_TARGET_RE
         for label in ("Attack", "Join", "Dispatch", "Gather", "Hunt",
                       "Deposit", "Exchange", "Transport", "Confirm",
-                      "Buy", "March", "Rally", "Diamond"):
+                      "Buy", "March", "Rally", "Diamond", "Challenge",
+                      "Fight", "Upgrade", "Hatch", "Execute", "Trade",
+                      "Loot"):
             self.assertIsNotNone(
                 REPLAY_FORBIDDEN_TARGET_RE.search(label), label)
         for label in ("Claim", "Free", "Close", "Back"):
