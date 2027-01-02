@@ -22,6 +22,20 @@ from urllib.request import Request as URLRequest, urlopen
 
 HEARTBEAT_STALL_SECONDS = 45.0
 PROVEN_STREAK = 3
+# Speed budgets are reporting ceilings, not proof gates: the routine
+# deadline is the hard ceiling and the 45s heartbeat stall is a
+# no-progress budget. A run over its speed budget is flagged in the
+# verdict (measured, never vibes) without changing pass/fail proof.
+# Diagnostic 2027-01-02: startup 5280/4343/3891ms, Scan 80.8/74.8/74.5s,
+# Alliance 70s, Switch 219.5s.
+STARTUP_BUDGET_MS = 6000
+SPEED_BUDGET_MS = {
+    "scan_characters": 90000,
+    "alliance_hub": 120000,
+    "alliance_tasks": 120000,
+    "switch_characters": 180000,
+}
+TERMINAL_TIMEOUT_LABEL = "routine_timeout_no_heartbeat"
 ZERO_ACTION_LABEL = "zero_action_not_proven"
 # Missing evidence uses the same honest label as zero-action
 # (PR #282 reference implementation); evidence_missing distinguishes it.
@@ -252,15 +266,25 @@ def _neutral_noop(result, attempted):
 
 _lock = threading.Lock()
 _heartbeats: dict[str, dict] = {}
+_terminal_fences: dict[str, dict] = {}
 
 
 def beat(run_key: str, step: str, detail: str = "") -> None:
+    """Record real progress. Every capture substep / poll / scroll that
+    completes beats, so heartbeat age measures time since last progress,
+    never total routine duration. A progressing 80s Scan is not stalled;
+    a single substep hung past the stall budget is."""
+    now = time.monotonic()
     with _lock:
-        _heartbeats[str(run_key)] = {
+        entry = _heartbeats.get(str(run_key)) or {
+            "progress_count": 0, "first_at": now}
+        entry.update({
             "step": str(step)[:120], "detail": str(detail)[:240],
-            "at": time.monotonic(),
+            "at": now,
             "wall": datetime.now(timezone.utc).isoformat(),
-        }
+            "progress_count": int(entry.get("progress_count") or 0) + 1,
+        })
+        _heartbeats[str(run_key)] = entry
 
 
 def heartbeat(run_key: str) -> dict | None:
@@ -268,7 +292,11 @@ def heartbeat(run_key: str) -> dict | None:
         entry = dict(_heartbeats.get(str(run_key)) or {})
     if not entry:
         return None
-    entry["age_seconds"] = max(0.0, time.monotonic() - entry.pop("at"))
+    at = entry.pop("at")
+    first_at = entry.pop("first_at", at)
+    entry["age_seconds"] = max(0.0, time.monotonic() - at)
+    entry["elapsed_seconds"] = max(0.0, time.monotonic() - first_at)
+    entry["stall_budget_seconds"] = HEARTBEAT_STALL_SECONDS
     entry["stalled"] = entry["age_seconds"] > HEARTBEAT_STALL_SECONDS
     return entry
 
@@ -276,6 +304,82 @@ def heartbeat(run_key: str) -> dict | None:
 def clear_heartbeat(run_key: str) -> None:
     with _lock:
         _heartbeats.pop(str(run_key), None)
+
+
+def fence_terminal(run_key: str, label: str = TERMINAL_TIMEOUT_LABEL,
+                   reason: str = "") -> dict:
+    """Fence a run the watchdog already terminally failed.
+
+    The child thread cannot be force-killed and may later succeed
+    (diagnostic Scan: 45s quarantine, then PASS streak 1/3). Once
+    fenced, that late success is quarantined: verdict FAIL, streak
+    reset, zero proof credit, exactly one terminal verdict emitted.
+    The fence clears only when the child actually finishes.
+    """
+    with _lock:
+        fence = _terminal_fences.get(str(run_key))
+        if fence is None:
+            fence = {
+                "label": str(label or TERMINAL_TIMEOUT_LABEL)[:120],
+                "reason": str(reason or "")[:300],
+                "fenced_at": datetime.now(timezone.utc).isoformat(),
+                "verdict_claimed": False,
+            }
+            _terminal_fences[str(run_key)] = fence
+        return dict(fence)
+
+
+def terminal_fence(run_key: str) -> dict | None:
+    with _lock:
+        fence = _terminal_fences.get(str(run_key))
+        return dict(fence) if fence else None
+
+
+def claim_terminal_verdict(run_key: str) -> bool:
+    """True for the one caller allowed to emit the terminal verdict.
+
+    No fence: normal single emit. Fenced: watchdog or child, whoever
+    claims first emits; the other suppresses its duplicate.
+    """
+    with _lock:
+        fence = _terminal_fences.get(str(run_key))
+        if fence is None:
+            return True
+        if fence.get("verdict_claimed"):
+            return False
+        fence["verdict_claimed"] = True
+        return True
+
+
+def clear_terminal_fence(run_key: str) -> None:
+    with _lock:
+        _terminal_fences.pop(str(run_key), None)
+
+
+def save_terminal_screenshot(run_id, image, *, root: Path | None = None):
+    """Persist the terminal frame so every verdict carries a screenshot.
+
+    Returns (path, sha256) or (None, None) when no frame exists: an
+    explicit unknown, never a fake reference. Best-effort, never raises.
+    """
+    if image is None:
+        return None, None
+    try:
+        base = (root or Path(__file__).resolve().parents[1]) \
+            / "logs" / "verdicts" / "screenshots"
+        base.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_", str(run_id or "run"))
+        path = base / f"terminal_{name}.png"
+        frame = image
+        width = float(getattr(image, "width", 0) or 0)
+        height = float(getattr(image, "height", 0) or 0)
+        if width > 960 and height > 0 and hasattr(image, "resize"):
+            frame = image.resize((960, max(1, int(height * 960 / width))))
+        frame.save(path, format="PNG")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        return str(path), digest
+    except Exception:
+        return None, None
 
 
 def parse_diamonds(text: object) -> int | None:
@@ -370,10 +474,25 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         streak_neutral = _neutral_noop(result, attempted)
     elif verdict == "pass":
         counts_toward_proof = True
+    fence = terminal_fence(instance_id)
+    late_outcome = None
+    if fence is not None:
+        # Watchdog terminal timeout already decided this run. A late
+        # success is quarantined evidence, never a PASS or streak.
+        late_outcome = verdict
+        verdict, label = "fail", fence["label"]
+        counts_toward_proof = False
+        streak_neutral = False
     streak = streak_for(routine_key)
     streak_after = (streak + 1 if counts_toward_proof
                     else streak if streak_neutral else 0)
     shot = str(screenshot_path or result.get("screenshot") or "") or None
+    budget_ms = SPEED_BUDGET_MS.get(str(routine_key))
+    startup_ms = result.get("startup_ms")
+    try:
+        startup_ms = int(startup_ms) if startup_ms is not None else None
+    except (TypeError, ValueError):
+        startup_ms = None
     return {
         "run_id": str(run_id or ""), "routine_key": str(routine_key),
         "instance_id": str(instance_id or ""), "verdict": verdict,
@@ -392,6 +511,22 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
         "productive_met": productive_met,
         "streak_neutral": streak_neutral,
         "proven": counts_toward_proof and streak_after >= PROVEN_STREAK,
+        "quarantined": fence is not None,
+        "late_outcome": late_outcome,
+        "terminal_fence": fence,
+        "heartbeat": heartbeat(instance_id),
+        "screenshot_state": ("captured" if shot else "unknown_no_frame"),
+        "screenshot_sha256": result.get("screenshot_sha256"),
+        "speed": {
+            "budget_ms": budget_ms,
+            "duration_ms": int(duration_ms or 0),
+            "over_budget": bool(budget_ms is not None
+                                and int(duration_ms or 0) > budget_ms),
+            "startup_ms": startup_ms,
+            "startup_budget_ms": STARTUP_BUDGET_MS,
+            "startup_over_budget": bool(
+                startup_ms is not None and startup_ms > STARTUP_BUDGET_MS),
+        },
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "delivery": {"state": "pending"
                      if _delivery_config()[0] is not None
