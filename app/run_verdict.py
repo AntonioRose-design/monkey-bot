@@ -517,7 +517,18 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
     verified_noop = _verified_noop(result) and not productive_met
     streak_neutral = False
     counts_toward_proof = False
-    if verdict == "pass" and _capture_truncated(result, label):
+    _blocked_timeout = bool(
+        result.get("timed_out") is True or result.get("timeout") is True
+        or result.get("blocked") is True
+        or str(result.get("status") or "").casefold() in {
+            "timed_out", "timeout", "blocked", "blocked_timeout"}
+        or "timed_out" in str(label or "").casefold()
+        or "timeout" in str(label or "").casefold())
+    if verdict == "pass" and _blocked_timeout:
+        # A blocked/timed-out run that later reads pass earns no
+        # proof and does not keep a streak (Beard 2027-01-02).
+        verdict, label = "fail", "blocked_timeout_not_proven"
+    elif verdict == "pass" and _capture_truncated(result, label):
         verdict, label = "fail", CAPTURE_TRUNCATED_LABEL
     elif verdict == "pass" and delta is not None and delta < 0:
         verdict, label = "fail", "diamond_delta_negative"

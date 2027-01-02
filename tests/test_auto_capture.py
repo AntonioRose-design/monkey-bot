@@ -217,3 +217,15 @@ class AutoCaptureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BlockedTimeoutTests(unittest.TestCase):
+    def test_blocked_timeout_later_pass_no_proof_no_streak(self):
+        for result in ({**RESULT, "timed_out": True},
+                       {**RESULT, "status": "blocked"}):
+            v = _v(result=result)
+            self.assertEqual(v["verdict"], "fail")
+            self.assertEqual(v["label"], "blocked_timeout_not_proven")
+            self.assertFalse(v["proof_credit"])
+            self.assertEqual(v["streak_after"], 0)
+            self.assertFalse(v["streak_neutral"])
