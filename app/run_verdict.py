@@ -404,10 +404,8 @@ def screenshot_info(screenshot_path=None, result=None) -> dict:
             status = "computed"
     except OSError:
         digest, status = None, "unknown_unreadable_file"
-    if digest is None:
-        provided = str(result.get("screenshot_sha256") or "").casefold()
-        if _SHA256_RE.match(provided):
-            digest, status = provided, "provided_unverified"
+    # A result-supplied hash is never carried when the file itself is
+    # missing or unreadable: unknown stays unknown (Beard 2027-01-02).
     return {"filename": filename, "sha256": digest, "hash_status": status}
 
 
@@ -446,32 +444,40 @@ def _identity_source(result, supplied):
 def instance_identity(instance_id, result=None, supplied=None) -> dict:
     """Exact Beard-of-Oz eligibility, fail-closed.
 
-    Eligible only when an exact "Beard of Oz" character/account/nest
-    name is present together with account_id, character_id, an
-    instance_id matching this verdict, and an adb_serial. A name alone,
-    an instance nickname alone, or any missing/mismatched link is
-    unknown (or known_non_oz) and earns no proof.
+    One evidence source only: supplied identity evidence (or the
+    result's nested identity_evidence/evidence_chain) is never mixed
+    with loose routine-result fields. Eligible only when every
+    present character/account/nest name is exactly "Beard of Oz"
+    (at least one present, none conflicting), together with
+    account_id, character_id, supplied instance_id evidence exactly
+    matching this verdict, and an adb_serial. A name alone, an
+    instance nickname alone, a missing instance_id, or any
+    missing/conflicting/mismatched link earns no proof.
     """
     result = result if isinstance(result, dict) else {}
     src = _identity_source(result, supplied)
     character = src.get("character") if isinstance(src.get("character"), dict) else {}
     device = src.get("device") if isinstance(src.get("device"), dict) else {}
+    holders = (src, character, device)
 
-    def pick(*keys):
-        for holder in (src, character, device, result):
-            for key in keys:
-                value = holder.get(key)
-                if value not in (None, ""):
-                    return str(value).strip()
-        return None
+    def values(key):
+        found = []
+        for holder in holders:
+            value = holder.get(key)
+            if value not in (None, ""):
+                text = str(value).strip()
+                if text and text not in found:
+                    found.append(text)
+        return found
 
-    names = {
-        "character_name": pick("character_name"),
-        "account_name": pick("account_name"),
-        "nest_name": pick("nest_name"),
-    }
+    def pick(key):
+        found = values(key)
+        return found[0] if len(found) == 1 else None
+
+    names = {key: pick(key) for key in
+             ("character_name", "account_name", "nest_name")}
     identity = {
-        "instance_id": pick("instance_id") or (str(instance_id) or None),
+        "instance_id": pick("instance_id"),
         "instance_name": pick("instance_name"),
         **names,
         "account_id": pick("account_id"),
@@ -479,18 +485,31 @@ def instance_identity(instance_id, result=None, supplied=None) -> dict:
         "nest_id": pick("nest_id"),
         "adb_serial": pick("adb_serial"),
     }
-    exact_name = any(v == EXACT_OZ_NAME for v in names.values())
-    any_name = any(names.values())
+    present_names = [v for key in names for v in values(key)]
+    exact_name = bool(present_names) and all(
+        v == EXACT_OZ_NAME for v in present_names)
+    conflicting_name = any(v != EXACT_OZ_NAME for v in present_names)
     missing = [k for k in ("account_id", "character_id", "adb_serial")
                if not identity[k]]
-    if not exact_name:
+    for key in ("instance_id", "instance_name", "character_name",
+                "account_name", "nest_name", "account_id",
+                "character_id", "nest_id", "adb_serial"):
+        if len(values(key)) > 1:
+            missing.append(f"conflicting_{key}")
+    if conflicting_name:
+        missing.append("conflicting_identity_name")
+    elif not exact_name:
         missing.append("exact_beard_of_oz_name")
-    if identity["instance_id"] != (str(instance_id) or None):
+    if not values("instance_id"):
+        # Missing instance evidence never defaults to this verdict's
+        # instance: the link must be supplied, not assumed.
+        missing.append("instance_id_evidence")
+    elif identity["instance_id"] != (str(instance_id) or None):
         missing.append("instance_id_match")
     eligible = exact_name and not missing
     if eligible:
         status = "exact_beard_of_oz"
-    elif any_name and not exact_name:
+    elif conflicting_name:
         status = "known_non_oz"
     else:
         status = "unknown"
@@ -648,7 +667,7 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
     if last_step and not hb_summary["last_step"]:
         hb_summary = {**hb_summary, "last_step": str(last_step)[:120]}
     detection = detection_info(result, verdict, label)
-    return {
+    built = {
         "run_id": str(run_id or ""), "routine_key": str(routine_key),
         "instance_id": str(instance_id or ""), "verdict": verdict,
         "label": str(label or ("ok" if verdict == "pass" else "routine_failed")),
@@ -692,6 +711,10 @@ def build_verdict(*, run_id, routine_key, instance_id, outcome,
                      else {"state": "not_configured",
                            "reason": _delivery_config()[2]}),
     }
+    # Blocking auto-capture gate in the production path: a proven
+    # claim cannot issue while heartbeat or screenshot hash is
+    # unknown or delivery is not_configured, however clean the run.
+    return _apply_auto_capture_gate(built)
 
 
 def verdict_line(v: dict) -> str:
@@ -710,10 +733,12 @@ def verdict_line(v: dict) -> str:
 
 # --- Verdict delivery drain (Beard 2026-12-27) ---------------------------
 # Root cause fixed: the endpoint env only flipped state to "pending" and
-# nothing was ever sent. Delivery is now default-off and enrolled-only:
-# MONKEYBOT_VERDICT_ENDPOINT must name the allowlisted Multiverse
-# receiver AND the enrolled Remote Fleet relay host credential must be
-# present (scan_delivery pattern); anything else is not_configured and
+# nothing was ever sent. The enrolled Remote Fleet relay host
+# credential is the switch: with no endpoint env it auto-selects the
+# single allowlisted Multiverse receiver (Beard 2027-01-02), and an
+# explicit MONKEYBOT_VERDICT_ENDPOINT must name that same receiver.
+# Explicit off, a non-allowlisted endpoint, or no enrollment is
+# not_configured and
 # the drain is skipped entirely (no network, no delivery record, outbox
 # retained for a later enrolled drain). emit_verdict writes the local
 # JSON + outbox first, then drains oldest-first on a background thread
@@ -980,6 +1005,11 @@ def emit_verdict(v: dict, *, root: Path | None = None, opener=None,
         v["delivery"] = {"state": "not_configured", "reason": reason}
     else:
         v["delivery"] = {"state": "pending"}
+    # Re-check the blocking gate against the delivery state at emit
+    # time, before anything is stored or sent: a proven claim built
+    # while enrolled cannot survive an emit that is not_configured,
+    # heartbeat-unknown, or screenshot-hash-unknown.
+    _apply_auto_capture_gate(v)
     name = re.sub(r"[^A-Za-z0-9_.-]", "_", v["run_id"] or "run")
     try:
         payload = json.dumps(v, indent=2)
@@ -1059,4 +1089,21 @@ def evaluate_auto_capture_gate(v: dict) -> dict:
     if identity.get("status") != "exact_beard_of_oz" \
             and v.get("proof_credit") is True:
         reasons.append("non_oz_or_unknown_proof_credit")
-    return {"allowed": not reasons, "blocked_reasons": reasons}
+    return {"allowed": not reasons,
+            "blocked_reasons": list(dict.fromkeys(reasons))}
+
+
+def _apply_auto_capture_gate(v: dict) -> dict:
+    """Production enforcement of evaluate_auto_capture_gate.
+
+    Called by build_verdict and again by emit_verdict against the
+    emit-time delivery state. A blocked gate strips any proven
+    claim in place and records the named reasons on the verdict;
+    it never upgrades a verdict that was not already proven.
+    """
+    gate = evaluate_auto_capture_gate(v)
+    v["auto_capture_gate"] = gate
+    if not gate["allowed"] and v.get("proven") is True:
+        v["proven"] = False
+        v["proven_block_reasons"] = gate["blocked_reasons"]
+    return v

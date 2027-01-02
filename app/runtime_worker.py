@@ -1397,26 +1397,36 @@ class DirectADBExecutor:
             except Exception:
                 pass
         try:
-            from .run_verdict import build_verdict, clear_heartbeat, emit_verdict, heartbeat
+            # Single terminal build/emit/clear path (Beard
+            # 2027-01-02): capture_terminal builds with heartbeat,
+            # identity chain and screenshot hash, runs the chain
+            # finalization hook before emit, and always clears the
+            # heartbeat, even on failure.
+            from .auto_capture import capture_terminal
+            from .run_verdict import heartbeat
             hb = heartbeat(instance_id) or {}
-            verdict = build_verdict(
-                run_id=context.get("run_id"), routine_key=context.get("routine_key") or "unknown",
+
+            def _attach_chain(verdict) -> None:
+                _chain["objective"]["productive_requirement"] = \
+                    verdict.get("productive_requirement")
+                _chain["objective"]["productive_met"] = verdict.get(
+                    "productive_met")
+                _finalize_chain()
+                verdict["evidence_chain"] = _chain
+                metadata["verdict"] = verdict
+
+            capture_terminal(
+                run_id=context.get("run_id"),
+                routine_key=context.get("routine_key") or "unknown",
                 instance_id=instance_id, outcome=outcome,
-                label=kwargs.get("failure_code") or metadata.get("label") or "ok",
+                label=kwargs.get("failure_code")
+                or metadata.get("label") or "ok",
                 duration_ms=duration_ms, result=metadata,
-                last_step=hb.get("step"), heartbeat_supplied=hb,
+                last_step=hb.get("step"),
                 identity_evidence=_chain,
                 screenshot_path=(metadata.get("screenshot_path")
-                                 or metadata.get("screenshot")))
-            _chain["objective"]["productive_requirement"] = verdict.get(
-                "productive_requirement")
-            _chain["objective"]["productive_met"] = verdict.get(
-                "productive_met")
-            _finalize_chain()
-            verdict["evidence_chain"] = _chain
-            metadata["verdict"] = verdict
-            emit_verdict(verdict)
-            clear_heartbeat(instance_id)
+                                 or metadata.get("screenshot")),
+                before_emit=_attach_chain)
         except Exception:
             _finalize_chain()
         safe_finish_routine_run(

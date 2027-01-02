@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from app import run_verdict as rv
 from app.auto_capture import capture_terminal
 from app.run_verdict import (
     beat, build_verdict, clear_heartbeat, emit_verdict,
@@ -29,6 +30,10 @@ RESULT = {"tech_donations": 1, "executor": "guarded_body",
 
 
 def _v(**kw):
+    # Test isolation: never let a leaked global heartbeat for "oz"
+    # from another test file change this verdict's payload.
+    if "heartbeat_supplied" not in kw:
+        clear_heartbeat("oz")
     args = dict(run_id="run-1", routine_key="alliance_tasks",
                 instance_id="oz", outcome="success", label="ok",
                 duration_ms=1000, result=dict(RESULT),
@@ -53,6 +58,8 @@ class _Resp:
 
 class AutoCaptureTests(unittest.TestCase):
     def setUp(self):
+        clear_heartbeat("oz")
+        self.addCleanup(clear_heartbeat, "oz")
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
@@ -136,6 +143,138 @@ class AutoCaptureTests(unittest.TestCase):
             "character": {"character_name": "Beard of Oz"}})
         self.assertFalse(v["proof_credit"])
         self.assertEqual(v["instance_identity"]["status"], "unknown")
+
+    def test_conflicting_identity_names_zero_proof(self):
+        # Every present name must agree exact: one conflicting
+        # character/account/nest name blocks proof even when another
+        # name reads Beard of Oz and every link is present.
+        for conflict in ("character_name", "account_name", "nest_name"):
+            character = {"account_id": "acct-oz",
+                         "character_id": "char-oz",
+                         "character_name": "Beard of Oz",
+                         "account_name": "Beard of Oz",
+                         "nest_name": "Beard of Oz"}
+            character[conflict] = "Frosty"
+            v = _v(identity_evidence={
+                "character": character,
+                "device": {"instance_id": "oz",
+                           "adb_serial": "serial-oz"}})
+            self.assertEqual(v["verdict"], "pass", conflict)
+            self.assertFalse(v["proof_credit"], conflict)
+            self.assertFalse(v["proven"], conflict)
+            self.assertFalse(v["proof_eligible"], conflict)
+            self.assertEqual(v["instance_identity"]["status"],
+                             "known_non_oz", conflict)
+            self.assertIn("conflicting_identity_name",
+                          v["instance_identity"]["missing_evidence"])
+
+    def test_missing_instance_id_evidence_zero_proof(self):
+        # No supplied instance_id: never default to the verdict
+        # instance, even with exact name and every other link.
+        v = _v(identity_evidence={
+            "character": {"account_id": "acct-oz",
+                          "character_id": "char-oz",
+                          "character_name": "Beard of Oz"},
+            "device": {"adb_serial": "serial-oz"}})
+        self.assertFalse(v["proof_credit"])
+        self.assertFalse(v["proof_eligible"])
+        self.assertIsNone(v["instance_identity"]["instance_id"])
+        self.assertEqual(v["instance_identity"]["status"], "unknown")
+        self.assertIn("instance_id_evidence",
+                      v["instance_identity"]["missing_evidence"])
+
+    def test_identity_sources_never_mixed_with_result(self):
+        # Supplied evidence is the only source: loose result fields
+        # cannot complete a partial chain or override a conflict.
+        partial = {"character": {"account_id": "acct-oz",
+                                 "character_id": "char-oz",
+                                 "character_name": "Beard of Oz"}}
+        completing = {**RESULT, "instance_id": "oz",
+                      "adb_serial": "serial-oz",
+                      "nest_name": "Beard of Oz"}
+        v = _v(identity_evidence=partial, result=completing)
+        self.assertFalse(v["proof_credit"])
+        self.assertFalse(v["proof_eligible"])
+        frosty = {"character": {"account_id": "a", "character_id": "c",
+                                "character_name": "Frosty"},
+                  "device": {"instance_id": "oz", "adb_serial": "s"}}
+        v = _v(identity_evidence=frosty,
+               result={**RESULT, "character_name": "Beard of Oz",
+                       "nest_name": "Beard of Oz"})
+        self.assertFalse(v["proof_credit"])
+        self.assertEqual(v["instance_identity"]["status"],
+                         "known_non_oz")
+
+    def test_provided_screenshot_hash_not_carried_when_missing(self):
+        provided = "a" * 64
+        v = _v(result={**RESULT, "screenshot_sha256": provided},
+               screenshot_path=str(self.tmp / "missing.png"))
+        self.assertIsNone(v["screenshot_sha256"])
+        self.assertEqual(v["screenshot_hash_status"],
+                         "unknown_missing_file")
+        v = _v(result={**RESULT, "screenshot_sha256": provided})
+        self.assertIsNone(v["screenshot_sha256"])
+        self.assertEqual(v["screenshot_hash_status"],
+                         "unknown_not_provided")
+
+    def _complete_proven_candidate(self, **kw):
+        shot = self.tmp / "frame.png"
+        shot.write_bytes(b"png-bytes")
+        clear_heartbeat("oz-auto-capture")
+        beat("oz-auto-capture", "step")
+        args = dict(heartbeat_supplied=heartbeat("oz-auto-capture"),
+                    screenshot_path=str(shot))
+        args.update(kw)
+        with mock.patch.object(rv, "streak_for", return_value=2):
+            v = _v(**args)
+        clear_heartbeat("oz-auto-capture")
+        return v
+
+    def test_gate_wired_proven_blocked_and_clean_passes(self):
+        # Production path: build_verdict itself consults the gate.
+        # A streak-complete exact-Oz run is proven only with
+        # heartbeat, computed screenshot hash, and delivery set up.
+        good = self._complete_proven_candidate()
+        self.assertTrue(good["proven"])
+        self.assertTrue(good["auto_capture_gate"]["allowed"])
+        shot = self.tmp / "frame.png"
+        shot.write_bytes(b"png-bytes")
+        with mock.patch.object(rv, "streak_for", return_value=2):
+            v = _v(screenshot_path=str(shot))
+        self.assertFalse(v["proven"])
+        self.assertIn("heartbeat_unknown", v["proven_block_reasons"])
+        self.assertFalse(v["auto_capture_gate"]["allowed"])
+        v = self._complete_proven_candidate(
+            screenshot_path=str(self.tmp / "missing.png"))
+        self.assertFalse(v["proven"])
+        self.assertIn("screenshot_hash_unknown",
+                      v["proven_block_reasons"])
+        self.assertFalse(v["auto_capture_gate"]["allowed"])
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MONKEY_BOT_REMOTE_HOST_ID", None)
+            os.environ.pop("MONKEY_BOT_REMOTE_HOST_TOKEN", None)
+            v = self._complete_proven_candidate()
+        self.assertEqual(v["delivery"]["state"], "not_configured")
+        self.assertFalse(v["proven"])
+        self.assertTrue(any(
+            r.startswith("delivery_not_configured")
+            for r in v["proven_block_reasons"]))
+
+    def test_gate_wired_emit_strips_proven_when_not_configured(self):
+        good = self._complete_proven_candidate()
+        self.assertTrue(good["proven"])
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MONKEY_BOT_REMOTE_HOST_ID", None)
+            os.environ.pop("MONKEY_BOT_REMOTE_HOST_TOKEN", None)
+            out = emit_verdict(
+                good, root=self.tmp,
+                opener=lambda req, timeout=None: self.fail("network"))
+        self.assertEqual(out["delivery"]["state"], "not_configured")
+        self.assertFalse(out["proven"])
+        stored = json.loads(
+            (self.tmp / "logs" / "verdicts" / "run-1.json")
+            .read_text())
+        self.assertFalse(stored["proven"])
 
     def test_replay_zero_credit_even_exact_oz(self):
         v = _v(result={**RESULT, "executor": "saved_visual_recording"})
@@ -222,9 +361,50 @@ class AutoCaptureTests(unittest.TestCase):
         self.assertEqual(out["heartbeat"]["last_step"], "final_step")
         self.assertIsNone(heartbeat("oz"))
 
+    def test_capture_terminal_before_emit_order_and_clear(self):
+        # Runtime order preserved: chain finalization hook runs on
+        # the built verdict before emit sends it, heartbeat clears.
+        clear_heartbeat("oz")
+        beat("oz", "final_step")
+        seen = []
 
-if __name__ == "__main__":
-    unittest.main()
+        def before_emit(verdict):
+            verdict["evidence_chain"] = {"complete": True}
+            seen.append("hook")
+
+        def opener(req, timeout=None):
+            body = json.loads(req.data.decode())
+            seen.append("emit")
+            assert body["verdict"]["evidence_chain"] == {
+                "complete": True}
+            return _Resp({"ok": True, "delivered": ["stored"],
+                          "run_id": body["verdict"]["run_id"]})
+
+        out = capture_terminal(
+            run_id="run-10", routine_key="alliance_tasks",
+            instance_id="oz", outcome="success", label="ok",
+            duration_ms=500, result=dict(RESULT),
+            identity_evidence=OZ, before_emit=before_emit,
+            root=self.tmp, opener=opener, async_drain=False)
+        self.assertEqual(seen, ["hook", "emit"])
+        self.assertEqual(out["delivery"]["state"], "sent")
+        self.assertIsNone(heartbeat("oz"))
+
+    def test_capture_terminal_exception_still_clears_heartbeat(self):
+        clear_heartbeat("oz")
+        beat("oz", "final_step")
+
+        def before_emit(verdict):
+            raise RuntimeError("chain finalize failed")
+
+        with self.assertRaises(RuntimeError):
+            capture_terminal(
+                run_id="run-11", routine_key="alliance_tasks",
+                instance_id="oz", outcome="success", label="ok",
+                duration_ms=500, result=dict(RESULT),
+                identity_evidence=OZ, before_emit=before_emit,
+                root=self.tmp, async_drain=False)
+        self.assertIsNone(heartbeat("oz"))
 
 
 class BlockedTimeoutTests(unittest.TestCase):
@@ -237,3 +417,7 @@ class BlockedTimeoutTests(unittest.TestCase):
             self.assertFalse(v["proof_credit"])
             self.assertEqual(v["streak_after"], 0)
             self.assertFalse(v["streak_neutral"])
+
+
+if __name__ == "__main__":
+    unittest.main()
