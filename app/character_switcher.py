@@ -310,9 +310,11 @@ class CharacterSwitcher:
         template_dir: str | Path | None = None,
         template_scorer: Callable[[Any, dict[str, Any], list[Path]], float | None] | None = None,
         clock=time.monotonic,
+        progress_callback=None,
     ):
         self._sleep = sleeper
         self._clock = clock
+        self._progress_callback = progress_callback
         self.confidence_floor = float(confidence_floor)
         self.template_dir = Path(template_dir).expanduser() if template_dir else None
         self._template_scorer = template_scorer
@@ -327,6 +329,15 @@ class CharacterSwitcher:
 
     # -- timing evidence -------------------------------------------------
     def _beat(self, step: str):
+        # Rotation passes a callback so beats land on its run key from
+        # the first switcher step; it replaces (never doubles) the
+        # instance beat switch_to would emit for the same step.
+        if self._progress_callback is not None:
+            try:
+                self._progress_callback(step)
+            except Exception:
+                pass
+            return
         if self._instance_id:
             try:
                 from .run_verdict import beat
@@ -1065,10 +1076,18 @@ class CharacterSwitcher:
             return False
         if not self._tokens(inspection).intersection({"switch", "confirm"}):
             return False
-        if target_name in str(inspection.get("text") or ""):
+        # Character exact boundary, never substring: OzBeardfarm10
+        # must not prove OzBeardfarm1, nor a prefix, extra letter,
+        # underscore suffix, or case change. Whitespace runs between
+        # name words may vary with OCR line wrapping; nothing else.
+        pattern = (r"(?<![A-Za-z0-9_])"
+                   + r"\s+".join(re.escape(part)
+                                  for part in target_name.split())
+                   + r"(?![A-Za-z0-9_])")
+        if re.search(pattern, str(inspection.get("text") or "")):
             return True
         for line in inspection.get("lines", []) or []:
-            if target_name in str(line.get("text") or ""):
+            if re.search(pattern, str(line.get("text") or "")):
                 return True
         words = []
         data = inspection.get("ocr_data")
