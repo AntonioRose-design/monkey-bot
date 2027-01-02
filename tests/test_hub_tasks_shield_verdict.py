@@ -17,6 +17,10 @@ OZ_IDENTITY = {"character": {"account_id": "acct-oz",
 def _v(key, result, outcome="success"):
     # These cases simulate Beard of Oz runs: proof credit is exact
     # Oz identity only (2027-01-02), so the helper carries it.
+    # Measured timing within budget: unmeasured steps read slow
+    # and earn zero proof (speed gate on current main).
+    result = {**result, "timing": {"first_action_ms": 100, "steps": [
+        {"name": "tap", "kind": "tap", "duration_ms": 100}]}}
     return build_verdict(run_id="rx", routine_key=key, instance_id="oz",
                          outcome=outcome, label="ok", duration_ms=1000,
                          result=result, identity_evidence=OZ_IDENTITY)
