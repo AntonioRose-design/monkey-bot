@@ -6,7 +6,7 @@ no payment processing, checkout, or license server exists yet, so nobody is
 charged and nobody loses access. Until the readiness gates in
 ``docs/MEMBERSHIP.md`` pass and ``MONKEYBOT_MEMBERSHIP_ENFORCEMENT=enforced``
 is set deliberately, every beta install is grandfathered with full access
-(``beta_grandfathered``), which matches the login screen's "all beta
+(``grandfathered: True`` with underlying state preserved), which matches the login screen's "all beta
 features are unlocked" promise.
 
 Honesty constraints baked into this module:
@@ -23,7 +23,7 @@ Honesty constraints baked into this module:
   every license state (unlicensed, expired, revoked), enforced or not.
 - License states are distinct: ``active`` / ``grace`` / ``expired`` /
   ``invalid`` / ``offline`` (cannot verify on this host) / ``revoked`` /
-  ``unlicensed`` / ``beta_grandfathered`` / ``owner``. They used to collapse
+  ``unlicensed`` / ``owner``; ``owner_state`` is not_requested/unverified/verified. They used to collapse
   into one "invalid, expired, or cannot be verified" error.
 """
 from __future__ import annotations
@@ -274,9 +274,27 @@ def _secret() -> bytes:
     return os.environ.get("MONKEYBOT_LICENSE_SECRET", "").encode()
 
 
-def owner_mode_enabled() -> bool:
+def _owner_flag_requested() -> bool:
     return os.environ.get("MONKEYBOT_OWNER_MODE", "0").strip().casefold() in {
         "1", "true", "yes", "on"}
+
+
+def owner_state() -> str:
+    """not_requested / unverified / verified owner elevation. Flag alone NEVER elevates; requires MONKEYBOT_OWNER_IDENTITY matching MONKEYBOT_OWNER_ALLOWLIST. Operator-config gate, not production identity."""
+    if not _owner_flag_requested():
+        return "not_requested"
+    identity = os.environ.get("MONKEYBOT_OWNER_IDENTITY", "").strip().casefold()
+    allowlist = {e.strip().casefold() for e in os.environ.get("MONKEYBOT_OWNER_ALLOWLIST", "").replace(";", ",").split(",") if e.strip()}
+    # Wildcards never verify: "*" in either field is a config mistake,
+    # not an identity. Operator-config gate only; production identity
+    # provisioning is an owner decision, not this module.
+    if not identity or identity == "*" or "*" in allowlist:
+        return "unverified"
+    return "verified" if identity in allowlist else "unverified"
+
+
+def owner_mode_enabled() -> bool:
+    return owner_state() == "verified"
 
 
 def issue_license_key(tier: str, *, expires_at: int | None = None,
@@ -308,7 +326,7 @@ def classify_license_key(key: str, *, now: int | None = None) -> dict[str, Any]:
         return {"state": "invalid", "tier": None, "expires_at": None}
     secret = _secret()
     if not secret:
-        return {"state": "offline", "tier": parts[1], "expires_at": None}
+        return {"state": "offline", "tier": None, "expires_at": None}
     payload = ".".join(parts[:4])
     expected = hmac.new(secret, payload.encode(), hashlib.sha256).hexdigest()[:32]
     if not hmac.compare_digest(expected, parts[4]):
@@ -367,6 +385,7 @@ def effective_membership(db=None, *, now: datetime | None = None) -> dict[str, A
     mode = enforcement_mode()
     base: dict[str, Any] = {
         "owner_mode": False,
+        "owner_state": owner_state(),
         "coming_soon": MEMBERSHIP_COMING_SOON,
         "charging_enabled": CHARGING_ENABLED,
         "enforcement": mode,
@@ -387,16 +406,24 @@ def effective_membership(db=None, *, now: datetime | None = None) -> dict[str, A
     licensed_tier = str(row["tier"]) if row and row["tier"] in TIERS else None
     expires_at = row["expires_at"] if row else None
     base.update({"licensed_tier": licensed_tier, "expires_at": expires_at})
-    if row and str(row["status"]) == "revoked":
+    stored_status = str(row["status"]).strip().casefold() if row else ""
+    if row and stored_status == "revoked":
         state = "revoked"
-    elif row and licensed_tier:
-        expiry = _parse_expiry(expires_at)
-        if expiry is None or expiry > current:
-            state = "active"
-        elif expiry.timestamp() + _GRACE_SECONDS > current.timestamp():
-            state = "grace"
+    elif row and stored_status == "expired":
+        state = "expired"
+    elif row and licensed_tier and stored_status == "active":
+        if expires_at and _parse_expiry(expires_at) is None:
+            state = "invalid"
         else:
-            state = "expired"
+            expiry = _parse_expiry(expires_at)
+            if expiry is None or expiry > current:
+                state = "active"
+            elif expiry.timestamp() + _GRACE_SECONDS > current.timestamp():
+                state = "grace"
+            else:
+                state = "expired"
+    elif row:
+        state = "invalid"
     else:
         state = "unlicensed"
     if state in {"active", "grace"}:
