@@ -286,6 +286,7 @@ class CharacterSwitcher:
         template_scorer: Callable[[Any, dict[str, Any], list[Path]], float | None] | None = None,
         progress_callback=None,
         deadline_context=None,
+        clock=time.monotonic,
     ):
         self._sleep = sleeper
         self.confidence_floor = float(confidence_floor)
@@ -293,6 +294,7 @@ class CharacterSwitcher:
         self._template_scorer = template_scorer
         self._progress_callback = progress_callback
         self._deadline_context = deadline_context
+        self._clock = clock
         self._capture_cache: tuple[str, dict] | None = None
 
     def _progress(self, step: str) -> None:
@@ -924,7 +926,7 @@ class CharacterSwitcher:
         """
         # Wall deadline includes capture/OCR time. Counting only sleep
         # made a 5s wait run 25s+ at 2s per capture (2027-01-02).
-        deadline_at = time.monotonic() + max(0.0, float(timeout))
+        deadline_at = self._clock() + max(0.0, float(timeout))
         current = inspection
         exit_dismissals = 0
         while True:
@@ -935,7 +937,7 @@ class CharacterSwitcher:
                 continue
             if predicate(current):
                 return current
-            remaining = deadline_at - time.monotonic()
+            remaining = deadline_at - self._clock()
             if remaining <= 0:
                 return None
             self._sleep(min(0.25, remaining))
@@ -950,7 +952,7 @@ class CharacterSwitcher:
         wait, so a tap never lands mid-animation on a guessed point
         while the real labelled control was about to appear.
         """
-        deadline_at = time.monotonic() + max(0.0, float(timeout))
+        deadline_at = self._clock() + max(0.0, float(timeout))
         current = inspection
         exit_dismissals = 0
         while True:
@@ -962,7 +964,7 @@ class CharacterSwitcher:
             control = resolver(current)
             if not str(control.get("match_method") or "").startswith("fixed_"):
                 return current, control
-            remaining = deadline_at - time.monotonic()
+            remaining = deadline_at - self._clock()
             if remaining <= 0:
                 return current, control
             self._sleep(min(0.25, remaining))
@@ -970,7 +972,7 @@ class CharacterSwitcher:
 
     def _wait_for_hud(self, instance_id, adb_path, adb_serial, timeout=5.0):
         """Poll for a stable Nest HUD; return as soon as it verifies."""
-        deadline_at = time.monotonic() + max(0.0, float(timeout))
+        deadline_at = self._clock() + max(0.0, float(timeout))
         exit_dismissals = 0
         hud = self._capture(instance_id, adb_path, adb_serial)
         while not self._looks_like_hud(hud):
@@ -979,7 +981,7 @@ class CharacterSwitcher:
                 exit_dismissals += 1
                 hud = self._dismiss_exit_prompt(hud, adb_path, adb_serial)
                 continue
-            remaining = deadline_at - time.monotonic()
+            remaining = deadline_at - self._clock()
             if remaining <= 0:
                 break
             self._sleep(min(0.4, remaining))

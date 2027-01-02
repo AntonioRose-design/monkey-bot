@@ -180,7 +180,10 @@ class TemplateCacheTests(unittest.TestCase):
 class WaitForHudTests(unittest.TestCase):
     def test_returns_as_soon_as_hud_verifies(self):
         sleeps = []
-        switcher = CharacterSwitcher(sleeper=sleeps.append)
+        now = [0.0]
+        switcher = CharacterSwitcher(
+            sleeper=lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)),
+            clock=lambda: now[0])
         frames = [
             {"lines": [{"text": "Loading"}]},
             {"lines": [{"text": "More"}, {"text": "Bag"}]},
@@ -188,15 +191,18 @@ class WaitForHudTests(unittest.TestCase):
         switcher._capture = lambda *a: frames.pop(0)
         hud = switcher._wait_for_hud("slot", "adb", "serial")
         self.assertTrue(switcher._looks_like_hud(hud))
-        self.assertEqual(sleeps, [1.0])  # not the old fixed 5s
+        self.assertEqual(sleeps, [0.4])  # poll, not the old fixed 5s
 
     def test_deadline_preserved_when_hud_never_appears(self):
         sleeps = []
-        switcher = CharacterSwitcher(sleeper=sleeps.append)
+        now = [0.0]
+        switcher = CharacterSwitcher(
+            sleeper=lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)),
+            clock=lambda: now[0])
         switcher._capture = lambda *a: {"lines": [{"text": "Loading"}]}
         hud = switcher._wait_for_hud("slot", "adb", "serial")
         self.assertFalse(switcher._looks_like_hud(hud))
-        self.assertEqual(sum(sleeps), 5.0)
+        self.assertAlmostEqual(sum(sleeps), 5.0)
 
 
 class ConfidentAnimationTests(unittest.TestCase):
